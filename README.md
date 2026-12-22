@@ -42,6 +42,20 @@ A 1,500-second window costs the same on a hundred thousand samples as on a thous
 decode the series outright. The test asserts the decode count rather than the clock, because a timing assertion is a
 flaky test that gets deleted the first time it fails on a busy runner.
 
+### Sealing on time as well as on count
+
+A bursty series - quiet for a while, then busy - produces chunks that span minutes each if they are sealed on sample
+count alone, and a query that touches one sample of such a chunk pays for all of them. Sealing on a maximum span fixes
+that, at a price:
+
+| sealing | chunks | storage | window query | samples decoded |
+| --- | --- | --- | --- | --- |
+| 128 samples | 40 | 8.89 bits/sample | 0.302 ms | 128 |
+| 128 samples or 600 s | 230 | 17.50 bits/sample | 0.081 ms | 22 |
+
+Nearly four times faster window queries for twice the storage, on a 5,000-sample bursty series. Neither is the right
+default for every workload, so `max_span` is a parameter and both numbers are in this table rather than in a claim.
+
 A constant series costs the codec's floor - one bit for the zero delta-of-delta, one for the unchanged value - plus the
 header amortised over the series. A slowly changing gauge costs a few bits more. The tests assert the round trip exactly,
 including infinities, negative zero and denormals, and assert that a truncated payload raises rather than inventing

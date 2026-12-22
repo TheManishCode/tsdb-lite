@@ -32,6 +32,7 @@ class Store:
     """Series held as sealed chunks, in memory."""
 
     chunk_samples: int = 128
+    max_span: int | None = None
     _series: dict[str, list[Chunk]] = field(default_factory=dict)
     _pending: dict[str, tuple[list[int], list[float]]] = field(default_factory=dict)
     decodes: int = 0
@@ -39,6 +40,8 @@ class Store:
     def __post_init__(self) -> None:
         if self.chunk_samples < 2:
             raise ValueError("a chunk must hold at least two samples")
+        if self.max_span is not None and self.max_span < 1:
+            raise ValueError("max_span must be positive when set")
 
     def append(self, series: str, timestamp: int, value: float) -> None:
         """Add one sample, sealing the current chunk when it is full."""
@@ -51,7 +54,11 @@ class Store:
             raise ValueError(f"{series}: samples must be strictly increasing ({timestamp} after {timestamps[-1]})")
         timestamps.append(timestamp)
         values.append(value)
-        if len(timestamps) >= self.chunk_samples:
+        full = len(timestamps) >= self.chunk_samples
+        # A chunk that spans too much time is expensive to skip: a query touching one sample pays for all of them.
+        # Sealing on span as well as on count keeps the decode cost proportional to the window, not to the bursts.
+        too_wide = self.max_span is not None and timestamp - timestamps[0] >= self.max_span
+        if full or too_wide:
             self._seal(series)
 
     def _seal(self, series: str) -> None:

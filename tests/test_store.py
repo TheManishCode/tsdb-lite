@@ -83,3 +83,38 @@ def test_the_cost_of_a_window_does_not_follow_the_length_of_the_series():
     small.query("cpu", *window)
     large.query("cpu", *window)
     assert small.decodes == large.decodes == 1
+
+
+def _bursty(max_span: int | None) -> Store:
+    """A series that is quiet for a while and then busy, which is what real metrics look like."""
+    store = Store(chunk_samples=128, max_span=max_span)
+    timestamp = 1_700_000_000
+    for index in range(5_000):
+        timestamp += 1 if (index % 200) < 100 else 60
+        store.append("cpu", timestamp, 20.0 + (index % 7))
+    store.flush()
+    return store
+
+
+def test_max_span_bounds_how_much_time_one_chunk_covers():
+    wide = _bursty(None)
+    narrow = _bursty(600)
+    assert max(chunk.end - chunk.start for chunk in wide._series["cpu"]) > 600
+    assert max(chunk.end - chunk.start for chunk in narrow._series["cpu"]) <= 640
+
+
+def test_a_bounded_span_decodes_fewer_samples_for_the_same_window():
+    """The cost that matters is samples decoded: a wide chunk charges itself to a query that touches one sample."""
+    window = (1_700_000_000 + 1_000, 1_700_000_000 + 1_600)
+
+    def decoded(store: Store) -> int:
+        return sum(
+            chunk.samples for chunk in store._series["cpu"] if not (chunk.end < window[0] or chunk.start > window[1])
+        )
+
+    assert decoded(_bursty(600)) < decoded(_bursty(None))
+
+
+def test_an_impossible_max_span_is_refused():
+    with pytest.raises(ValueError):
+        Store(max_span=0)
