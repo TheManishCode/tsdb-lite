@@ -19,6 +19,7 @@ three hundred lines.
 | --- | --- |
 | `tsdb.bits` | a bit reader and writer, because a codec is wrong at the bit level before it is wrong anywhere else |
 | `tsdb.codec` | Gorilla-style compression: delta-of-delta timestamps, XOR'd values, with bits per sample reported |
+| `tsdb.store` | sealed chunks with time bounds, so a window query decodes only the chunks it needs |
 
 ## The measurement
 
@@ -26,6 +27,20 @@ three hundred lines.
 series: 1000 samples, 15-second grid, constant value
 bits per sample: 2.17      (naive: 128)
 ```
+
+And a window query whose cost follows the window rather than the series:
+
+```
+series length      chunks   window query   chunks decoded
+1,000 samples          8      0.326 ms            1
+100,000 samples      782      0.356 ms            1
+
+decoding all 100,000 samples: 233.9 ms
+```
+
+A 1,500-second window costs the same on a hundred thousand samples as on a thousand - one chunk - against 234 ms to
+decode the series outright. The test asserts the decode count rather than the clock, because a timing assertion is a
+flaky test that gets deleted the first time it fails on a busy runner.
 
 A constant series costs the codec's floor - one bit for the zero delta-of-delta, one for the unchanged value - plus the
 header amortised over the series. A slowly changing gauge costs a few bits more. The tests assert the round trip exactly,

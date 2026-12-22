@@ -1,0 +1,85 @@
+"""A store is correct if a window query returns exactly the samples in it, and cheap if it decodes few chunks."""
+
+import pytest
+
+from tsdb.store import Store
+
+
+def _filled(count: int = 1000, chunk_samples: int = 128) -> Store:
+    store = Store(chunk_samples=chunk_samples)
+    for index in range(count):
+        store.append("cpu", 1_700_000_000 + 15 * index, float(index % 7))
+    store.flush()
+    return store
+
+
+def test_a_window_query_returns_exactly_the_samples_in_it():
+    store = _filled()
+    window = store.query("cpu", 1_700_000_000 + 15 * 100, 1_700_000_000 + 15 * 199)
+    assert len(window) == 100
+    assert window[0] == (1_700_000_000 + 15 * 100, float(100 % 7))
+    assert window[-1] == (1_700_000_000 + 15 * 199, float(199 % 7))
+
+
+def test_a_query_decodes_only_the_chunks_it_needs():
+    store = _filled()
+    before = store.decodes
+    store.query("cpu", 1_700_000_000, 1_700_000_000 + 30)
+    decoded = store.decodes - before
+    assert decoded == 1, f"a thirty-sample window decoded {decoded} chunks"
+    assert store.chunks("cpu") == 8
+
+
+def test_the_whole_series_is_still_reachable():
+    store = _filled()
+    assert len(store.query("cpu", 0, 2_000_000_000)) == 1000
+    assert store.samples("cpu") == 1000
+
+
+def test_an_empty_window_returns_nothing():
+    assert _filled().query("cpu", 1, 2) == []
+
+
+def test_an_unknown_series_is_a_key_error_rather_than_an_empty_result():
+    with pytest.raises(KeyError):
+        _filled().query("memory", 0, 10)
+
+
+def test_samples_out_of_order_are_refused():
+    store = Store()
+    store.append("cpu", 100, 1.0)
+    with pytest.raises(ValueError, match="strictly increasing"):
+        store.append("cpu", 100, 2.0)
+
+
+def test_a_backwards_window_is_refused():
+    with pytest.raises(ValueError, match="start"):
+        _filled().query("cpu", 100, 50)
+
+
+def test_the_last_samples_are_visible_after_a_flush():
+    store = Store(chunk_samples=10)
+    for index in range(4):
+        store.append("cpu", index, float(index))
+    assert store.query("cpu", 0, 10) == [(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)]
+
+
+def test_the_cost_of_a_window_does_not_follow_the_length_of_the_series():
+    """The property that makes the store worth having: a fixed window costs the same on a long series as a short one.
+
+    Asserted through the decode count rather than a clock, because a timing assertion is a flaky test that gets deleted
+    the first time it fails on a busy runner. The wall-clock numbers are in the README, measured, not asserted here.
+    """
+    small = Store(chunk_samples=128)
+    large = Store(chunk_samples=128)
+    for index in range(1_000):
+        small.append("cpu", 1_700_000_000 + 15 * index, float(index % 5))
+    for index in range(100_000):
+        large.append("cpu", 1_700_000_000 + 15 * index, float(index % 5))
+    small.flush()
+    large.flush()
+
+    window = (1_700_000_000, 1_700_000_000 + 1_500)
+    small.query("cpu", *window)
+    large.query("cpu", *window)
+    assert small.decodes == large.decodes == 1
