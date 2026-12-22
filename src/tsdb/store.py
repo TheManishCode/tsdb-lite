@@ -1,8 +1,8 @@
 """A store built out of the codec, with a query cost that follows the range rather than the series.
 
-The point of compressing a series is to be able to keep it. The point of keeping it is to read a window of it
-without reading the rest. So a series is written in sealed chunks, each with the time bounds of its contents, and a query decodes
-only the chunks that overlap the window it was asked for.
+The point of compressing a series is to be able to keep it. The point of keeping it is to read a window of it without
+reading the rest. So a series is written in sealed chunks, each with the time bounds of its contents, and a query
+decodes only the chunks that overlap the window it was asked for.
 
 That property is what the tests measure rather than assume: a query for a narrow window over a long series must decode a
 small number of chunks, and the number decoded is reported so a regression is visible instead of being a slower build.
