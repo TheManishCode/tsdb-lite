@@ -103,9 +103,11 @@ def encode_series(timestamps: list[int], values: list[float]) -> bytes:
             writer.write(xor >> previous_trailing, 64 - previous_leading - previous_trailing)
         else:
             writer.write_bit(1)
+            # The leading field tops out at 31; any extra zeros travel in the payload.
+            leading = min(leading, 31)
             writer.write(leading, 5)
             width = 64 - leading - trailing
-            writer.write(width, 6)
+            writer.write(0 if width == 64 else width, 6)
             writer.write(xor >> trailing, width)
             previous_leading, previous_trailing = leading, trailing
     return struct.pack(">I", writer.bits_written) + writer.finish()
@@ -138,10 +140,11 @@ def decode_series(payload: bytes) -> tuple[list[int], list[float]]:
             xor = reader.read(width) << previous_trailing
         else:
             previous_leading = reader.read(5)
-            width = reader.read(6)
-            if width == 0:
-                raise ValueError("a value that differs cannot occupy zero bits")
+            # Zero is the sentinel for a full 64-bit window, not an empty one.
+            width = reader.read(6) or 64
             previous_trailing = 64 - previous_leading - width
+            if previous_trailing < 0:
+                raise ValueError("XOR window exceeds 64 bits")
             xor = reader.read(width) << previous_trailing
         bits = previous_bits ^ xor
         previous_bits = bits

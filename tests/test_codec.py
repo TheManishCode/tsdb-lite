@@ -57,3 +57,18 @@ def test_a_truncated_payload_raises_rather_than_inventing_values():
     payload = encode_series([1, 2, 3], [1.0, 2.0, 3.0])
     with pytest.raises((EOFError, ValueError)):
         decode_series(payload[:-3])
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [1.0, math.nextafter(1.0, math.inf), math.nextafter(1.0, -math.inf)],
+        [0.0, -math.ulp(0.0), math.ulp(0.0), -0.0],
+    ],
+    ids=["leading-zero-count-over-31", "sign-and-lowest-bit-change"],
+)
+def test_float_xor_windows_round_trip_the_full_binary64_range(values):
+    timestamps = list(range(len(values)))
+    decoded_timestamps, decoded_values = decode_series(encode_series(timestamps, values))
+    assert decoded_timestamps == timestamps
+    assert [value.hex() for value in decoded_values] == [value.hex() for value in values]
