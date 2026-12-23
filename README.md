@@ -20,6 +20,7 @@ three hundred lines.
 | `tsdb.bits` | a bit reader and writer, because a codec is wrong at the bit level before it is wrong anywhere else |
 | `tsdb.codec` | Gorilla-style compression: delta-of-delta timestamps, XOR'd values, with bits per sample reported |
 | `tsdb.store` | sealed chunks with time bounds, so a window query decodes only the chunks it needs |
+| `tsdb.snapshot` | save and reopen sealed chunks in a versioned SQLite file |
 
 ## The measurement
 
@@ -67,6 +68,25 @@ values.
 Timestamps are signed 64-bit integers. A chunk cannot encode a change in the sampling interval larger than its
 signed 32-bit delta-of-delta field. The store starts a fresh chunk before such a sample rather than failing a
 subsequent read or discarding data.
+
+## Saving a snapshot
+
+```python
+from pathlib import Path
+
+from tsdb.snapshot import load, save
+from tsdb.store import Store
+
+store = Store(chunk_samples=64)
+store.append("cpu", 1_700_000_000, 0.42)
+path = Path("metrics.sqlite")
+save(store, path)
+assert load(path).query("cpu", 1_700_000_000, 1_700_000_000) == [(1_700_000_000, 0.42)]
+```
+
+Saving flushes pending samples and replaces the whole snapshot only after SQLite closes the new file. Opening loads
+all chunk metadata and compressed payloads into memory, but does not decode the samples. This is an explicit snapshot,
+not a live database: appends are not written until you save, and this is not a concurrent-writer or power-loss guarantee.
 
 ## Design notes
 

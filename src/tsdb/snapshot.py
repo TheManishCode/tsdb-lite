@@ -1,0 +1,91 @@
+"""Save and reopen an in-memory store as a versioned SQLite snapshot."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from tempfile import mkstemp
+
+from tsdb.store import Chunk, Store
+
+__all__ = ["load", "save"]
+
+_APPLICATION_ID = int.from_bytes(b"TSDB", "big")
+_VERSION = 1
+_SCHEMA = """
+CREATE TABLE settings (chunk_samples INTEGER NOT NULL, max_span INTEGER);
+CREATE TABLE chunks (
+    series TEXT NOT NULL,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL CHECK (end >= start),
+    samples INTEGER NOT NULL CHECK (samples > 0),
+    payload BLOB NOT NULL,
+    PRIMARY KEY (series, start)
+) WITHOUT ROWID;
+"""
+
+
+def save(store: Store, path: Path) -> None:
+    """Flush and snapshot ``store``, atomically replacing ``path`` on success."""
+    store.flush()
+    fd, name = mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        with closing(sqlite3.connect(temporary)) as db, db:
+            db.executescript(_SCHEMA)
+            db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+            db.execute(f"PRAGMA user_version = {_VERSION}")
+            db.execute("INSERT INTO settings VALUES (?, ?)", (store.chunk_samples, store.max_span))
+            db.executemany(
+                "INSERT INTO chunks VALUES (?, ?, ?, ?, ?)",
+                (
+                    (series, chunk.start, chunk.end, chunk.samples, chunk.payload)
+                    for series, chunks in store._series.items()
+                    for chunk in chunks
+                ),
+            )
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def load(path: Path) -> Store:
+    """Load an existing snapshot; compressed sample bytes stay compressed until queried."""
+    path.stat()  # report a missing file without ever creating or opening it for writing
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
+                raise ValueError("not a tsdb-lite snapshot")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version != _VERSION:
+                raise ValueError(f"unsupported tsdb-lite snapshot version {version}")
+            rows = db.execute("SELECT chunk_samples, max_span FROM settings LIMIT 2").fetchall()
+            if len(rows) != 1:
+                raise ValueError("snapshot must contain exactly one settings row")
+            chunk_samples, max_span = rows[0]
+            if type(chunk_samples) is not int or (max_span is not None and type(max_span) is not int):
+                raise ValueError("invalid snapshot settings")
+            store = Store(chunk_samples=chunk_samples, max_span=max_span)
+            for series, start, end, samples, payload in db.execute(
+                "SELECT series, start, end, samples, payload FROM chunks ORDER BY series, start"
+            ):
+                if (
+                    not isinstance(series, str)
+                    or type(start) is not int
+                    or type(end) is not int
+                    or type(samples) is not int
+                    or not 1 <= samples <= store.chunk_samples
+                    or start > end
+                    or not isinstance(payload, bytes)
+                ):
+                    raise ValueError("invalid chunk metadata in snapshot")
+                chunks = store._series.setdefault(series, [])
+                if chunks and start <= chunks[-1].end:
+                    raise ValueError(f"overlapping snapshot chunks for {series!r}")
+                chunks.append(Chunk(payload=payload, start=start, end=end, samples=samples))
+            return store
+    except sqlite3.DatabaseError as error:
+        raise ValueError(f"cannot read tsdb-lite snapshot {path}: {error}") from error
