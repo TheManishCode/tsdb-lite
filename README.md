@@ -64,6 +64,10 @@ header amortised over the series. A slowly changing gauge costs a few bits more.
 including infinities, negative zero and denormals, and assert that a truncated payload raises rather than inventing
 values.
 
+Timestamps are signed 64-bit integers. A chunk cannot encode a change in the sampling interval larger than its
+signed 32-bit delta-of-delta field. The store starts a fresh chunk before such a sample rather than failing a
+subsequent read or discarding data.
+
 ## Design notes
 
 **A decoder that invents values is worse than one that refuses.** Every read past the end of the buffer raises, and the

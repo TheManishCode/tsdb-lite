@@ -167,3 +167,21 @@ def test_windows_respect_gaps_and_inclusive_chunk_boundaries():
     assert store.decodes == 0
     assert store.query("cpu", 2, 9) == [(2, 1.0), (9, 1.0)]
     assert store.decodes == 2
+
+
+def test_the_store_splits_chunks_before_an_unencodable_timestamp_jump():
+    timestamps = [-(1 << 63), -(1 << 63) + 1, -3, -2, (1 << 63) - 1]
+    store = Store()
+    for timestamp in timestamps:
+        store.append("cpu", timestamp, 1.0)
+    assert store.query("cpu", timestamps[0], timestamps[-1]) == [(timestamp, 1.0) for timestamp in timestamps]
+    assert store.chunks("cpu") == 3
+
+
+def test_invalid_timestamp_does_not_poison_the_store():
+    store = Store()
+    store.append("cpu", 0, 1.0)
+    with pytest.raises(ValueError, match="signed 64-bit"):
+        store.append("cpu", 1 << 63, 2.0)
+    store.append("cpu", 1, 3.0)
+    assert store.query("cpu", 0, 1) == [(0, 1.0), (1, 3.0)]

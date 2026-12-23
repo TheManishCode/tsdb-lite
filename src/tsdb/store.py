@@ -14,7 +14,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from operator import attrgetter
 
-from tsdb.codec import decode_series, encode_series
+from tsdb.codec import decode_series, encode_series, fits_delta_of_delta, validate_timestamp
 
 __all__ = ["Chunk", "Store"]
 
@@ -47,11 +47,17 @@ class Store:
 
     def append(self, series: str, timestamp: int, value: float) -> None:
         """Add one sample, sealing the current chunk when it is full."""
+        validate_timestamp(timestamp)
         chunks = self._series.get(series)
         timestamps, values = self._pending.setdefault(series, ([], []))
         last = timestamps[-1] if timestamps else chunks[-1].end if chunks else None
         if last is not None and timestamp <= last:
             raise ValueError(f"{series}: samples must be strictly increasing ({timestamp} after {last})")
+        if timestamps:
+            previous_delta = timestamps[-1] - timestamps[-2] if len(timestamps) > 1 else 0
+            if not fits_delta_of_delta(timestamp - timestamps[-1] - previous_delta):
+                self._seal(series)
+                timestamps, values = self._pending[series]
         timestamps.append(timestamp)
         values.append(value)
         full = len(timestamps) >= self.chunk_samples

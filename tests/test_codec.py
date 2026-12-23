@@ -72,3 +72,18 @@ def test_float_xor_windows_round_trip_the_full_binary64_range(values):
     decoded_timestamps, decoded_values = decode_series(encode_series(timestamps, values))
     assert decoded_timestamps == timestamps
     assert [value.hex() for value in decoded_values] == [value.hex() for value in values]
+
+
+@pytest.mark.parametrize("timestamps", [[-(1 << 63)], [-2, -1, 0, 1], [(1 << 63) - 1]])
+def test_signed_timestamps_round_trip_exactly(timestamps):
+    values = [42.0] * len(timestamps)
+    assert decode_series(encode_series(timestamps, values)) == (timestamps, values)
+
+
+@pytest.mark.parametrize("timestamp", [-(1 << 63) - 1, 1 << 63])
+def test_timestamps_outside_signed_64_bits_are_not_truncated(timestamp):
+    with pytest.raises(ValueError, match="signed 64-bit"):
+        encode_series([timestamp], [1.0])
+    boundary = -(1 << 63) if timestamp < 0 else (1 << 63) - 1
+    with pytest.raises(ValueError, match="signed 64-bit"):
+        encode_series([boundary, timestamp], [1.0, 2.0])

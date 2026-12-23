@@ -33,6 +33,15 @@ _DOD_BUCKETS: tuple[tuple[int, int, int], ...] = (
 _DOD_FALLBACK = 0b1111  # 32 bits, signed
 
 
+def validate_timestamp(timestamp: int) -> None:
+    if not -(1 << 63) <= timestamp < (1 << 63):
+        raise ValueError(f"timestamp {timestamp} is outside signed 64-bit range")
+
+
+def fits_delta_of_delta(value: int) -> bool:
+    return -(1 << 31) <= value < (1 << 31)
+
+
 def _write_dod(writer: BitWriter, dod: int) -> None:
     for pattern, width, offset in _DOD_BUCKETS:
         if width == 0:
@@ -46,8 +55,8 @@ def _write_dod(writer: BitWriter, dod: int) -> None:
             writer.write(pattern, pattern.bit_length())
             writer.write(dod - low, width)
             return
-    if not -(1 << 31) <= dod < (1 << 31):
-        raise ValueError("delta-of-delta outside 32 bits: the series is not a time series")
+    if not fits_delta_of_delta(dod):
+        raise ValueError("delta-of-delta outside signed 32-bit range")
     writer.write(_DOD_FALLBACK, 4)
     writer.write(dod & 0xFFFFFFFF, 32)
 
@@ -73,6 +82,7 @@ def encode_series(timestamps: list[int], values: list[float]) -> bytes:
         raise ValueError("an empty series has nothing to encode")
     writer = BitWriter()
     writer.write(len(timestamps), 32)
+    validate_timestamp(timestamps[0])
     writer.write(timestamps[0] & 0xFFFFFFFFFFFFFFFF, 64)
     writer.write(struct.unpack(">Q", struct.pack(">d", values[0]))[0], 64)
 
@@ -85,6 +95,7 @@ def encode_series(timestamps: list[int], values: list[float]) -> bytes:
     previous_trailing = 0
     for index in range(1, len(timestamps)):
         timestamp = timestamps[index]
+        validate_timestamp(timestamp)
         delta = timestamp - previous_ts
         _write_dod(writer, delta - previous_delta)
         previous_ts, previous_delta = timestamp, delta
@@ -123,7 +134,8 @@ def decode_series(payload: bytes) -> tuple[list[int], list[float]]:
     count = reader.read(32)
     if count == 0:
         raise ValueError("a series cannot hold zero samples")
-    timestamps = [reader.read(64)]
+    first = reader.read(64)
+    timestamps = [first - (1 << 64) if first >= (1 << 63) else first]
     values = [struct.unpack(">d", struct.pack(">Q", reader.read(64)))[0]]
     previous_delta = 0
     previous_bits = struct.unpack(">Q", struct.pack(">d", values[0]))[0]
@@ -131,7 +143,9 @@ def decode_series(payload: bytes) -> tuple[list[int], list[float]]:
     previous_trailing = 0
     for _ in range(count - 1):
         previous_delta += _read_dod(reader)
-        timestamps.append(timestamps[-1] + previous_delta)
+        timestamp = timestamps[-1] + previous_delta
+        validate_timestamp(timestamp)
+        timestamps.append(timestamp)
         if reader.read_bit() == 0:
             values.append(values[-1])
             continue
