@@ -118,3 +118,18 @@ def test_a_bounded_span_decodes_fewer_samples_for_the_same_window():
 def test_an_impossible_max_span_is_refused():
     with pytest.raises(ValueError):
         Store(max_span=0)
+
+
+@pytest.mark.parametrize("seal", ["count", "flush", "span", "query"])
+def test_duplicate_timestamp_is_rejected_across_seals(seal):
+    store = Store(chunk_samples=2 if seal == "count" else 128, max_span=10 if seal == "span" else None)
+    store.append("cpu", 10, 1.0)
+    store.append("cpu", 20, 2.0)
+    if seal == "flush":
+        store.flush()
+    if seal == "query":
+        assert store.query("cpu", 0, 30) == [(10, 1.0), (20, 2.0)]
+    with pytest.raises(ValueError, match="strictly increasing"):
+        store.append("cpu", 20, 3.0)
+    store.append("cpu", 21, 4.0)
+    assert store.query("cpu", 20, 21) == [(20, 2.0), (21, 4.0)]

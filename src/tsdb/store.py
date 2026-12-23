@@ -45,13 +45,11 @@ class Store:
 
     def append(self, series: str, timestamp: int, value: float) -> None:
         """Add one sample, sealing the current chunk when it is full."""
-        if series in self._series and self._series[series]:
-            last = self._series[series][-1].end
-            if timestamp < last:
-                raise ValueError(f"{series}: {timestamp} is before the series' last sealed sample {last}")
+        chunks = self._series.get(series)
         timestamps, values = self._pending.setdefault(series, ([], []))
-        if timestamps and timestamp <= timestamps[-1]:
-            raise ValueError(f"{series}: samples must be strictly increasing ({timestamp} after {timestamps[-1]})")
+        last = timestamps[-1] if timestamps else chunks[-1].end if chunks else None
+        if last is not None and timestamp <= last:
+            raise ValueError(f"{series}: samples must be strictly increasing ({timestamp} after {last})")
         timestamps.append(timestamp)
         values.append(value)
         full = len(timestamps) >= self.chunk_samples
