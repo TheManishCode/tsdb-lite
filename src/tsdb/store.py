@@ -10,7 +10,9 @@ small number of chunks, and the number decoded is reported so a regression is vi
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from operator import attrgetter
 
 from tsdb.codec import decode_series, encode_series
 
@@ -82,9 +84,13 @@ class Store:
             raise KeyError(series)
         self.flush()
         out: list[tuple[int, float]] = []
-        for chunk in self._series.get(series, []):
-            if chunk.end < start or chunk.start > end:
-                continue
+        chunks = self._series.get(series, [])
+        # Appends enforce strictly increasing timestamps, so chunk ends are sorted.
+        first = bisect_left(chunks, start, key=attrgetter("end"))
+        for index in range(first, len(chunks)):
+            chunk = chunks[index]
+            if chunk.start > end:
+                break
             self.decodes += 1
             timestamps, values = decode_series(chunk.payload)
             for timestamp, value in zip(timestamps, values, strict=True):
@@ -93,7 +99,7 @@ class Store:
         return out
 
     def chunks(self, series: str) -> int:
-        """How many chunks a series is held in, which is what a query's cost is bounded by."""
+        """Return the number of sealed chunks in the series, after flushing pending samples."""
         self.flush()
         return len(self._series.get(series, []))
 

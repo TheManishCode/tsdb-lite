@@ -133,3 +133,37 @@ def test_duplicate_timestamp_is_rejected_across_seals(seal):
         store.append("cpu", 20, 3.0)
     store.append("cpu", 21, 4.0)
     assert store.query("cpu", 20, 21) == [(20, 2.0), (21, 4.0)]
+
+
+def test_a_late_window_does_not_scan_the_earlier_chunk_metadata():
+    class CountedChunks(list):
+        visited = 0
+
+        def __getitem__(self, index):
+            self.visited += 1
+            return super().__getitem__(index)
+
+        def __iter__(self):
+            for chunk in super().__iter__():
+                self.visited += 1
+                yield chunk
+
+    store = Store(chunk_samples=2)
+    for timestamp in range(2048):
+        store.append("cpu", timestamp, float(timestamp))
+    chunks = CountedChunks(store._series["cpu"])
+    store._series["cpu"] = chunks
+    assert store.query("cpu", 2045, 2046) == [(2045, 2045.0), (2046, 2046.0)]
+    assert store.decodes == 2
+    assert chunks.visited <= 15
+
+
+def test_windows_respect_gaps_and_inclusive_chunk_boundaries():
+    store = Store(chunk_samples=2)
+    for timestamp in (1, 2, 9, 10, 99, 100):
+        store.append("cpu", timestamp, 1.0)
+    for window in ((-5, 0), (3, 8), (101, 200)):
+        assert store.query("cpu", *window) == []
+    assert store.decodes == 0
+    assert store.query("cpu", 2, 9) == [(2, 1.0), (9, 1.0)]
+    assert store.decodes == 2

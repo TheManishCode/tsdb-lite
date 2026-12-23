@@ -28,7 +28,7 @@ series: 1000 samples, 15-second grid, constant value
 bits per sample: 2.17      (naive: 128)
 ```
 
-And a window query whose cost follows the window rather than the series:
+An earlier timing run compared the same narrow window at two series lengths:
 
 ```
 series length      chunks   window query   chunks decoded
@@ -38,23 +38,26 @@ series length      chunks   window query   chunks decoded
 decoding all 100,000 samples: 233.9 ms
 ```
 
-A 1,500-second window costs the same on a hundred thousand samples as on a thousand - one chunk - against 234 ms to
-decode the series outright. The test asserts the decode count rather than the clock, because a timing assertion is a
-flaky test that gets deleted the first time it fails on a busy runner.
+Both queries decoded one chunk. Those timings predate the chunk index and do not show the old linear scan of chunk
+headers separately. The store now binary-searches the first chunk whose end is at or after the window start, then
+stops before any chunk that starts after the window end. After flushing, looking up a window among `N` sealed chunks
+visits `O(log N + K)` chunk headers, where `K` is the number that overlap. The tests count header visits and decodes
+rather than enforcing a wall-clock threshold.
 
 ### Sealing on time as well as on count
 
 A bursty series - quiet for a while, then busy - produces chunks that span minutes each if they are sealed on sample
-count alone, and a query that touches one sample of such a chunk pays for all of them. Sealing on a maximum span fixes
-that, at a price:
+count alone, and a query that touches one sample of such a chunk pays for all of them. Sealing when the span reaches a threshold reduces
+that cost. The triggering sample belongs to the sealed chunk, so the threshold is not a hard cap.
 
 | sealing | chunks | storage | window query | samples decoded |
 | --- | --- | --- | --- | --- |
 | 128 samples | 40 | 8.89 bits/sample | 0.302 ms | 128 |
 | 128 samples or 600 s | 230 | 17.50 bits/sample | 0.081 ms | 22 |
 
-Nearly four times faster window queries for twice the storage, on a 5,000-sample bursty series. Neither is the right
-default for every workload, so `max_span` is a parameter and both numbers are in this table rather than in a claim.
+On this 5,000-sample fixture, a 600-second trigger reduced the number of samples decoded from 128 to 22 and increased
+storage from 8.89 to 17.50 bits/sample. The widest chunk after the change spanned up to 640 seconds in this fixture;
+with bigger gaps, a chunk can span longer. The timing is for this window, not a speedup guarantee.
 
 A constant series costs the codec's floor - one bit for the zero delta-of-delta, one for the unchanged value - plus the
 header amortised over the series. A slowly changing gauge costs a few bits more. The tests assert the round trip exactly,
