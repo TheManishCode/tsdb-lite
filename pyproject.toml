@@ -9,6 +9,9 @@ description = "A time-series store whose compression is measured in bits per sam
 requires-python = ">=3.10"
 dependencies = []
 
+[project.scripts]
+tsdb-lite = "tsdb.__main__:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
 

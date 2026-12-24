@@ -72,6 +72,21 @@ subsequent read or discarding data.
 
 ## Saving a snapshot
 
+Install the command, then import a CSV file and query an inclusive time window:
+
+```sh
+pip install .
+printf 'series,timestamp,value\ncpu,1700000000,0.42\n' > metrics.csv
+tsdb-lite import metrics.csv metrics.sqlite
+tsdb-lite query metrics.sqlite cpu 1700000000 1700000000
+```
+
+The input columns are `series,timestamp,value` in that order. Timestamps must increase within each series, but series
+can be interleaved. `import` replaces the destination snapshot only after the entire CSV has been read and validated.
+`query` prints `timestamp,value` CSV to stdout, with a header even if the window is empty. Diagnostics go to stderr.
+
+The Python API is available for callers that work with samples directly:
+
 ```python
 from pathlib import Path
 

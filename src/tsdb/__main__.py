@@ -1,0 +1,69 @@
+"""Import CSV samples into a snapshot, or query a snapshot as CSV."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import sqlite3
+import sys
+from pathlib import Path
+
+from tsdb.snapshot import load, save
+from tsdb.store import Store
+
+
+def _import_csv(source: Path, destination: Path, *, chunk_samples: int, max_span: int | None) -> None:
+    try:
+        if destination.samefile(source):
+            raise ValueError("a snapshot cannot overwrite its CSV input")
+    except FileNotFoundError:
+        pass
+    store = Store(chunk_samples=chunk_samples, max_span=max_span)
+    with source.open(encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, strict=True)
+        try:
+            if next(reader, None) != ["series", "timestamp", "value"]:
+                raise ValueError("expected header series,timestamp,value")
+            for row in reader:
+                if len(row) != 3 or not row[0].strip():
+                    raise ValueError("expected a non-empty series, a timestamp and a value")
+                store.append(row[0], int(row[1]), float(row[2]))
+        except (ValueError, csv.Error) as error:
+            raise ValueError(f"{source}: line {max(1, reader.line_num)}: {error}") from error
+    save(store, destination)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="tsdb-lite", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    importer = commands.add_parser("import", help="build or replace a snapshot from a CSV file")
+    importer.add_argument("source", type=Path, help="UTF-8 CSV with series,timestamp,value columns")
+    importer.add_argument("snapshot", type=Path)
+    importer.add_argument("--chunk-samples", type=int, default=128)
+    importer.add_argument("--max-span", type=int)
+    query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
+    query.add_argument("snapshot", type=Path)
+    query.add_argument("series")
+    query.add_argument("start", type=int)
+    query.add_argument("end", type=int)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "import":
+            _import_csv(args.source, args.snapshot, chunk_samples=args.chunk_samples, max_span=args.max_span)
+        else:
+            store = load(args.snapshot)
+            try:
+                found = store.query(args.series, args.start, args.end)
+            except KeyError as error:
+                raise ValueError(f"unknown series: {args.series!r}") from error
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("timestamp", "value"))
+            writer.writerows(found)
+    except (OSError, ValueError, EOFError, sqlite3.Error) as error:
+        print(f"tsdb-lite: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
