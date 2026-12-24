@@ -10,7 +10,7 @@ small number of chunks, and the number decoded is reported so a regression is vi
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from operator import attrgetter
 
@@ -78,7 +78,7 @@ class Store:
         self._pending[series] = ([], [])
 
     def flush(self) -> None:
-        """Seal every open chunk, which a reader needs before it can see the newest samples."""
+        """Seal every open chunk, ready for taking a disk snapshot."""
         for series in list(self._pending):
             self._seal(series)
 
@@ -88,7 +88,6 @@ class Store:
             raise ValueError("start must not be after end")
         if series not in self._series and series not in self._pending:
             raise KeyError(series)
-        self.flush()
         out: list[tuple[int, float]] = []
         chunks = self._series.get(series, [])
         # Appends enforce strictly increasing timestamps, so chunk ends are sorted.
@@ -102,13 +101,20 @@ class Store:
             for timestamp, value in zip(timestamps, values, strict=True):
                 if start <= timestamp <= end:
                     out.append((timestamp, value))
+        pending = self._pending.get(series)
+        if pending is not None:
+            timestamps, values = pending
+            first = bisect_left(timestamps, start)
+            stop = bisect_right(timestamps, end, lo=first)
+            out.extend((timestamps[index], values[index]) for index in range(first, stop))
         return out
 
     def chunks(self, series: str) -> int:
-        """Return the number of sealed chunks in the series, after flushing pending samples."""
-        self.flush()
-        return len(self._series.get(series, []))
+        """Return the number of chunks in the series, including the open tail if it has samples."""
+        pending = self._pending.get(series)
+        return len(self._series.get(series, [])) + int(pending is not None and bool(pending[0]))
 
     def samples(self, series: str) -> int:
-        self.flush()
-        return sum(chunk.samples for chunk in self._series.get(series, []))
+        pending = self._pending.get(series)
+        pending_count = len(pending[0]) if pending is not None else 0
+        return pending_count + sum(chunk.samples for chunk in self._series.get(series, []))

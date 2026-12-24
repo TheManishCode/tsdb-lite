@@ -57,7 +57,7 @@ def test_a_backwards_window_is_refused():
         _filled().query("cpu", 100, 50)
 
 
-def test_the_last_samples_are_visible_after_a_flush():
+def test_the_last_samples_are_visible_before_a_flush():
     store = Store(chunk_samples=10)
     for index in range(4):
         store.append("cpu", index, float(index))
@@ -120,15 +120,13 @@ def test_an_impossible_max_span_is_refused():
         Store(max_span=0)
 
 
-@pytest.mark.parametrize("seal", ["count", "flush", "span", "query"])
+@pytest.mark.parametrize("seal", ["count", "flush", "span"])
 def test_duplicate_timestamp_is_rejected_across_seals(seal):
     store = Store(chunk_samples=2 if seal == "count" else 128, max_span=10 if seal == "span" else None)
     store.append("cpu", 10, 1.0)
     store.append("cpu", 20, 2.0)
     if seal == "flush":
         store.flush()
-    if seal == "query":
-        assert store.query("cpu", 0, 30) == [(10, 1.0), (20, 2.0)]
     with pytest.raises(ValueError, match="strictly increasing"):
         store.append("cpu", 20, 3.0)
     store.append("cpu", 21, 4.0)
@@ -185,3 +183,30 @@ def test_invalid_timestamp_does_not_poison_the_store():
         store.append("cpu", 1 << 63, 2.0)
     store.append("cpu", 1, 3.0)
     assert store.query("cpu", 0, 1) == [(0, 1.0), (1, 3.0)]
+
+
+def test_reading_pending_samples_does_not_fragment_open_chunks():
+    store = Store(chunk_samples=4)
+    for timestamp in range(3):
+        store.append("cpu", timestamp, float(timestamp))
+    store.append("memory", 11, 2.5)
+    assert store.query("cpu", 1, 2) == [(1, 1.0), (2, 2.0)]
+    assert store.decodes == 0
+    assert store._series == {}
+    store.append("cpu", 3, 3.0)
+    store.append("cpu", 4, 4.0)
+    assert store.query("cpu", 3, 4) == [(3, 3.0), (4, 4.0)]
+    assert store.decodes == 1
+    assert len(store._series["cpu"]) == 1
+    assert "memory" not in store._series
+
+
+def test_counting_samples_and_chunks_does_not_seal_the_pending_tail():
+    store = Store(chunk_samples=4)
+    for timestamp in range(2):
+        store.append("cpu", timestamp, float(timestamp))
+    assert (store.samples("cpu"), store.chunks("cpu")) == (2, 1)
+    for timestamp in range(2, 4):
+        store.append("cpu", timestamp, float(timestamp))
+    assert (store.samples("cpu"), store.chunks("cpu")) == (4, 1)
+    assert (store.samples("unknown"), store.chunks("unknown")) == (0, 0)

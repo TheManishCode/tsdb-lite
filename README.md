@@ -43,7 +43,8 @@ Both queries decoded one chunk. Those timings predate the chunk index and do not
 headers separately. The store now binary-searches the first chunk whose end is at or after the window start, then
 stops before any chunk that starts after the window end. After flushing, looking up a window among `N` sealed chunks
 visits `O(log N + K)` chunk headers, where `K` is the number that overlap. The tests count header visits and decodes
-rather than enforcing a wall-clock threshold.
+rather than enforcing a wall-clock threshold. Queries search the pending tail directly without sealing it, and reading
+one series does not force any other series to seal.
 
 ### Sealing on time as well as on count
 
