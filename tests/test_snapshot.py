@@ -1,6 +1,7 @@
 """Snapshots survive reopening without replacing the codec with a row per sample."""
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -59,3 +60,21 @@ def test_a_missing_snapshot_is_not_created_and_an_unknown_version_is_refused(tmp
         db.execute("PRAGMA user_version = 9")
     with pytest.raises(ValueError, match="snapshot version 9"):
         snapshot.load(path)
+
+
+def test_disk_query_reads_only_the_requested_chunks_at_inclusive_boundaries(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=2)
+    for timestamp in (-8, -4, 0, 2, 100, 150):
+        store.append("cpu", timestamp, float(timestamp))
+    store.append("other", -4, 13.0)
+    snapshot.save(store, path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE chunks SET payload = 'not a BLOB' WHERE series = 'other' OR start = 100")
+    assert snapshot.query(path, "cpu", -4, 0) == [(-4, -4.0), (0, 0.0)]
+    assert snapshot.query(path, "cpu", -3, -1) == []
+    assert snapshot.query(path, "cpu", 151, 2**70) == []
+    with pytest.raises(ValueError, match="invalid chunk metadata"):
+        snapshot.query(path, "cpu", 100, 100)
+    with pytest.raises(KeyError):
+        snapshot.query(path, "missing", -4, 0)

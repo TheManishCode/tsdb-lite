@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import mkstemp
 
+from tsdb.codec import decode_series
 from tsdb.store import Chunk, Store
 
-__all__ = ["load", "save"]
+__all__ = ["load", "query", "save"]
 
 _APPLICATION_ID = int.from_bytes(b"TSDB", "big")
 _VERSION = 1
@@ -52,40 +54,86 @@ def save(store: Store, path: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def load(path: Path) -> Store:
-    """Load an existing snapshot; compressed sample bytes stay compressed until queried."""
+@contextmanager
+def _open_snapshot(path: Path) -> Iterator[sqlite3.Connection]:
     path.stat()  # report a missing file without ever creating or opening it for writing
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
             if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
                 raise ValueError("not a tsdb-lite snapshot")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version != _VERSION:
                 raise ValueError(f"unsupported tsdb-lite snapshot version {version}")
-            rows = db.execute("SELECT chunk_samples, max_span FROM settings LIMIT 2").fetchall()
-            if len(rows) != 1:
-                raise ValueError("snapshot must contain exactly one settings row")
-            chunk_samples, max_span = rows[0]
-            if type(chunk_samples) is not int or (max_span is not None and type(max_span) is not int):
-                raise ValueError("invalid snapshot settings")
-            store = Store(chunk_samples=chunk_samples, max_span=max_span)
-            for series, start, end, samples, payload in db.execute(
-                "SELECT series, start, end, samples, payload FROM chunks ORDER BY series, start"
-            ):
-                if (
-                    not isinstance(series, str)
-                    or type(start) is not int
-                    or type(end) is not int
-                    or type(samples) is not int
-                    or not 1 <= samples <= store.chunk_samples
-                    or start > end
-                    or not isinstance(payload, bytes)
-                ):
-                    raise ValueError("invalid chunk metadata in snapshot")
-                chunks = store._series.setdefault(series, [])
-                if chunks and start <= chunks[-1].end:
-                    raise ValueError(f"overlapping snapshot chunks for {series!r}")
-                chunks.append(Chunk(payload=payload, start=start, end=end, samples=samples))
-            return store
+            yield db
     except sqlite3.DatabaseError as error:
         raise ValueError(f"cannot read tsdb-lite snapshot {path}: {error}") from error
+
+
+def _chunk(start: object, end: object, samples: object, payload: object) -> Chunk:
+    if (
+        type(start) is not int
+        or type(end) is not int
+        or type(samples) is not int
+        or samples < 1
+        or start > end
+        or not isinstance(payload, bytes)
+    ):
+        raise ValueError("invalid chunk metadata in snapshot")
+    return Chunk(payload=payload, start=start, end=end, samples=samples)
+
+
+def load(path: Path) -> Store:
+    """Load an existing snapshot; compressed sample bytes stay compressed until queried."""
+    with _open_snapshot(path) as db:
+        rows = db.execute("SELECT chunk_samples, max_span FROM settings LIMIT 2").fetchall()
+        if len(rows) != 1:
+            raise ValueError("snapshot must contain exactly one settings row")
+        chunk_samples, max_span = rows[0]
+        if type(chunk_samples) is not int or (max_span is not None and type(max_span) is not int):
+            raise ValueError("invalid snapshot settings")
+        store = Store(chunk_samples=chunk_samples, max_span=max_span)
+        for series, start, end, samples, payload in db.execute(
+            "SELECT series, start, end, samples, payload FROM chunks ORDER BY series, start"
+        ):
+            chunk = _chunk(start, end, samples, payload)
+            if not isinstance(series, str) or chunk.samples > store.chunk_samples:
+                raise ValueError("invalid chunk metadata in snapshot")
+            chunks = store._series.setdefault(series, [])
+            if chunks and chunk.start <= chunks[-1].end:
+                raise ValueError(f"overlapping snapshot chunks for {series!r}")
+            chunks.append(chunk)
+        return store
+
+
+def query(path: Path, series: str, start: int, end: int) -> list[tuple[int, float]]:
+    """Query a snapshot directly without loading unrelated compressed chunks."""
+    if start > end:
+        raise ValueError("start must not be after end")
+    low, high = max(start, -(1 << 63)), min(end, (1 << 63) - 1)
+    with _open_snapshot(path) as db:
+        if db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
+            raise KeyError(series)
+        if low > high:
+            return []
+        # At most one chunk starts before the lower bound and still overlaps it.
+        # Seek the preceding start using the existing primary key, then scan forward.
+        rows = db.execute(
+            """SELECT start, end, samples, payload FROM chunks
+               WHERE series = ? AND start BETWEEN
+                   coalesce((SELECT max(start) FROM chunks WHERE series = ? AND start <= ?), ?)
+                   AND ? AND end >= ? ORDER BY start""",
+            (series, series, low, low, high, low),
+        )
+        out: list[tuple[int, float]] = []
+        for row in rows:
+            chunk = _chunk(*row)
+            timestamps, values = decode_series(chunk.payload)
+            if len(timestamps) != chunk.samples or (timestamps[0], timestamps[-1]) != (chunk.start, chunk.end):
+                raise ValueError("decoded chunk does not match snapshot metadata")
+            out.extend(
+                (timestamp, value)
+                for timestamp, value in zip(timestamps, values, strict=True)
+                if low <= timestamp <= high
+            )
+        return out

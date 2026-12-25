@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from tsdb.snapshot import load, save
+from tsdb import snapshot
 from tsdb.store import Store
 
 
@@ -30,7 +30,7 @@ def _import_csv(source: Path, destination: Path, *, chunk_samples: int, max_span
                 store.append(row[0], int(row[1]), float(row[2]))
         except (ValueError, csv.Error) as error:
             raise ValueError(f"{source}: line {max(1, reader.line_num)}: {error}") from error
-    save(store, destination)
+    snapshot.save(store, destination)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,9 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "import":
             _import_csv(args.source, args.snapshot, chunk_samples=args.chunk_samples, max_span=args.max_span)
         else:
-            store = load(args.snapshot)
             try:
-                found = store.query(args.series, args.start, args.end)
+                found = snapshot.query(args.snapshot, args.series, args.start, args.end)
             except KeyError as error:
                 raise ValueError(f"unknown series: {args.series!r}") from error
             writer = csv.writer(sys.stdout, lineterminator="\n")

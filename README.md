@@ -83,7 +83,8 @@ tsdb-lite query metrics.sqlite cpu 1700000000 1700000000
 
 The input columns are `series,timestamp,value` in that order. Timestamps must increase within each series, but series
 can be interleaved. `import` replaces the destination snapshot only after the entire CSV has been read and validated.
-`query` prints `timestamp,value` CSV to stdout, with a header even if the window is empty. Diagnostics go to stderr.
+`query` reads only matching chunk payloads from the snapshot and prints `timestamp,value` CSV to stdout, with a header
+even if the window is empty. Diagnostics go to stderr.
 
 The Python API is available for callers that work with samples directly:
 
@@ -100,8 +101,9 @@ save(store, path)
 assert load(path).query("cpu", 1_700_000_000, 1_700_000_000) == [(1_700_000_000, 0.42)]
 ```
 
-Saving flushes pending samples and replaces the whole snapshot only after SQLite closes the new file. Opening loads
-all chunk metadata and compressed payloads into memory, but does not decode the samples. This is an explicit snapshot,
+Saving flushes pending samples and replaces the whole snapshot only after SQLite closes the new file. `load()` keeps
+all chunk metadata and compressed payloads in memory, but does not decode the samples. For a read-only window, use
+`tsdb.snapshot.query(path, series, start, end)` (also used by the CLI) to avoid loading unrelated payloads. This is an explicit snapshot,
 not a live database: appends are not written until you save, and this is not a concurrent-writer or power-loss guarantee.
 
 ## Design notes
