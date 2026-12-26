@@ -12,13 +12,12 @@ from tsdb import snapshot
 from tsdb.store import Store
 
 
-def _import_csv(source: Path, destination: Path, *, chunk_samples: int, max_span: int | None) -> None:
+def _import_csv(source: Path, destination: Path, *, store: Store) -> None:
     try:
         if destination.samefile(source):
             raise ValueError("a snapshot cannot overwrite its CSV input")
     except FileNotFoundError:
         pass
-    store = Store(chunk_samples=chunk_samples, max_span=max_span)
     with source.open(encoding="utf-8", newline="") as handle:
         reader = csv.reader(handle, strict=True)
         try:
@@ -41,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     importer.add_argument("snapshot", type=Path)
     importer.add_argument("--chunk-samples", type=int, default=128)
     importer.add_argument("--max-span", type=int)
+    append = commands.add_parser("append", help="add a CSV batch to an existing snapshot")
+    append.add_argument("source", type=Path, help="UTF-8 CSV with series,timestamp,value columns")
+    append.add_argument("snapshot", type=Path)
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
     series.add_argument("snapshot", type=Path)
     query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
@@ -51,7 +53,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "import":
-            _import_csv(args.source, args.snapshot, chunk_samples=args.chunk_samples, max_span=args.max_span)
+            store = Store(chunk_samples=args.chunk_samples, max_span=args.max_span)
+            _import_csv(args.source, args.snapshot, store=store)
+        elif args.command == "append":
+            _import_csv(args.source, args.snapshot, store=snapshot.load(args.snapshot))
         elif args.command == "series":
             summaries = snapshot.inventory(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")

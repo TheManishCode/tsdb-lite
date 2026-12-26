@@ -54,3 +54,21 @@ def test_series_lists_snapshot_names_counts_and_bounds_as_csv(tmp_path, capsys):
         '"cpu,total",2,1,-5,5',
         "memory,1,1,14,14",
     ]
+
+
+def test_append_merges_csv_into_existing_snapshot_only_if_all_rows_are_valid(tmp_path, capsys):
+    incoming = tmp_path / "incoming.csv"
+    target = tmp_path / "metrics.sqlite"
+    incoming.write_text("series,timestamp,value\ncpu,1,42.0\n", encoding="utf-8")
+    assert main(["append", str(incoming), str(target)]) == 2
+    assert not target.exists()
+    assert main(["import", str(incoming), str(target)]) == 0
+    incoming.write_text("series,timestamp,value\ncpu,2,5.0\nmem,1,6.0\n", encoding="utf-8")
+    assert main(["append", str(incoming), str(target)]) == 0
+    assert main(["query", str(target), "cpu", "1", "2"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "1,42.0", "2,5.0"]
+    before = target.read_bytes()
+    incoming.write_text("series,timestamp,value\nmem,2,8.0\ncpu,2,9.0\n", encoding="utf-8")
+    assert main(["append", str(incoming), str(target)]) == 2
+    assert "line 3" in capsys.readouterr().err
+    assert target.read_bytes() == before
