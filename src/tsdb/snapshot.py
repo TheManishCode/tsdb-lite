@@ -13,7 +13,7 @@ from tempfile import mkstemp
 from tsdb.codec import decode_series
 from tsdb.store import Chunk, Store
 
-__all__ = ["SeriesStats", "inventory", "load", "query", "save"]
+__all__ = ["SeriesStats", "inventory", "iter_query", "load", "query", "save"]
 
 _APPLICATION_ID = int.from_bytes(b"TSDB", "big")
 _VERSION = 1
@@ -129,15 +129,29 @@ def inventory(path: Path) -> list[SeriesStats]:
 
 
 def query(path: Path, series: str, start: int, end: int) -> list[tuple[int, float]]:
-    """Query a snapshot directly without loading unrelated compressed chunks."""
+    """Query a snapshot directly without loading unrelated compressed chunks; the rows are collected in a list."""
+    return list(iter_query(path, series, start, end))
+
+
+def iter_query(path: Path, series: str, start: int, end: int) -> Iterator[tuple[int, float]]:
+    """Yield samples chunk by chunk, so a window larger than memory can be written out as it is read.
+
+    Only the chunks overlapping the window are opened, and each is decoded when the consumer reaches it, so the peak
+    memory is one chunk rather than the whole result. A window whose bounds are reversed is refused immediately; a
+    series that is not in the snapshot raises ``KeyError`` when iteration starts, not when this function is called.
+    """
     if start > end:
         raise ValueError("start must not be after end")
+    return _iter_query(path, series, start, end)
+
+
+def _iter_query(path: Path, series: str, start: int, end: int) -> Iterator[tuple[int, float]]:
     low, high = max(start, -(1 << 63)), min(end, (1 << 63) - 1)
     with _open_snapshot(path) as db:
         if db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
             raise KeyError(series)
         if low > high:
-            return []
+            return
         # At most one chunk starts before the lower bound and still overlaps it.
         # Seek the preceding start using the existing primary key, then scan forward.
         rows = db.execute(
@@ -147,15 +161,11 @@ def query(path: Path, series: str, start: int, end: int) -> list[tuple[int, floa
                    AND ? AND end >= ? ORDER BY start""",
             (series, series, low, low, high, low),
         )
-        out: list[tuple[int, float]] = []
         for row in rows:
             chunk = _chunk(*row)
             timestamps, values = decode_series(chunk.payload)
             if len(timestamps) != chunk.samples or (timestamps[0], timestamps[-1]) != (chunk.start, chunk.end):
                 raise ValueError("decoded chunk does not match snapshot metadata")
-            out.extend(
-                (timestamp, value)
-                for timestamp, value in zip(timestamps, values, strict=True)
-                if low <= timestamp <= high
-            )
-        return out
+            for timestamp, value in zip(timestamps, values, strict=True):
+                if low <= timestamp <= high:
+                    yield timestamp, value

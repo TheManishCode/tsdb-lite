@@ -70,6 +70,21 @@ Timestamps are signed 64-bit integers. A chunk cannot encode a change in the sam
 signed 32-bit delta-of-delta field. The store starts a fresh chunk before such a sample rather than failing a
 subsequent read or discarding data.
 
+### Streaming a window
+
+A query that collects its result holds every matching sample at once. `iter_query` yields the same rows chunk by chunk,
+decoding each chunk only when the consumer reaches it. Measured on one process with `tracemalloc`, a 200,000-sample
+window whose values cycle modulo 97, in 128-sample chunks:
+
+| consumption | peak traced memory | wall clock |
+| --- | --- | --- |
+| collected into a list | 22.2 MiB | 1.37 s |
+| streamed chunk by chunk | 0.02 MiB | 1.27 s |
+
+The point is the peak, not the clock: the two times are within noise of each other, and a single fixture is not a
+speedup claim. A test asserts the streamed peak stays under a quarter of the collected one on the same fixture, and
+another counts decodes to show that opening a stream reads no payload and the first row costs one chunk.
+
 ## Saving a snapshot
 
 Install the command, then import a CSV file and query an inclusive time window:
@@ -88,7 +103,8 @@ To add another batch, run `tsdb-lite append more.csv metrics.sqlite`. `append` r
 keeps its chunk settings, and refuses timestamps at or before the last stored sample for that series. It reads and
 replaces the whole snapshot, so use a single writer; an invalid batch leaves the previous snapshot unchanged.
 `query` reads only matching chunk payloads from the snapshot and prints `timestamp,value` CSV to stdout, with a header
-even if the window is empty. `series` lists each stored name, its sample and chunk counts, and its first and last
+even if the window is empty. It streams: each chunk is decoded and written as it is reached, so a window larger than
+memory can be redirected to a file. `series` lists each stored name, its sample and chunk counts, and its first and last
 timestamps without decoding samples. Diagnostics go to stderr.
 
 The Python API is available for callers that work with samples directly:
@@ -108,7 +124,8 @@ assert load(path).query("cpu", 1_700_000_000, 1_700_000_000) == [(1_700_000_000,
 
 Saving flushes pending samples and replaces the whole snapshot only after SQLite closes the new file. `load()` keeps
 all chunk metadata and compressed payloads in memory, but does not decode the samples. For a read-only window, use
-`tsdb.snapshot.query(path, series, start, end)` (also used by the CLI) to avoid loading unrelated payloads. This is an explicit snapshot,
+`tsdb.snapshot.query(path, series, start, end)` to avoid loading unrelated payloads, or
+`tsdb.snapshot.iter_query(...)` to consume the window chunk by chunk. This is an explicit snapshot,
 not a live database: appends are not written until you save, and this is not a concurrent-writer or power-loss guarantee.
 
 ## Design notes

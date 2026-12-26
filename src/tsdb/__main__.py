@@ -66,12 +66,15 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             try:
-                found = snapshot.query(args.snapshot, args.series, args.start, args.end)
+                stream = snapshot.iter_query(args.snapshot, args.series, args.start, args.end)
+                first = next(stream, None)  # an unknown series is refused here, before anything reaches stdout
             except KeyError as error:
                 raise ValueError(f"unknown series: {args.series!r}") from error
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("timestamp", "value"))
-            writer.writerows(found)
+            if first is not None:
+                writer.writerow(first)
+                writer.writerows(stream)
     except (OSError, ValueError, EOFError, sqlite3.Error) as error:
         print(f"tsdb-lite: {error}", file=sys.stderr)
         return 2

@@ -78,3 +78,64 @@ def test_disk_query_reads_only_the_requested_chunks_at_inclusive_boundaries(tmp_
         snapshot.query(path, "cpu", 100, 100)
     with pytest.raises(KeyError):
         snapshot.query(path, "missing", -4, 0)
+
+
+def test_a_streamed_query_decodes_chunks_only_as_the_consumer_reaches_them(tmp_path, monkeypatch):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=2)
+    for timestamp in (0, 1, 2, 3, 4, 5):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    decoded: list[bytes] = []
+    real = snapshot.decode_series
+
+    def counting(payload: bytes):
+        decoded.append(payload)
+        return real(payload)
+
+    monkeypatch.setattr(snapshot, "decode_series", counting)
+    stream = snapshot.iter_query(path, "cpu", 0, 5)
+    assert decoded == []  # opening a stream reads no payload
+    assert next(stream) == (0, 0.0)
+    assert len(decoded) == 1  # the first chunk only, not all three
+    assert list(stream) == [(1, 1.0), (2, 2.0), (3, 3.0), (4, 4.0), (5, 5.0)]
+    assert len(decoded) == 3
+
+
+def test_a_streamed_query_matches_the_collected_one_and_keeps_its_refusals(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(-6, 40, 2):
+        store.append("cpu", timestamp, timestamp / 4)
+    snapshot.save(store, path)
+    assert list(snapshot.iter_query(path, "cpu", -3, 30)) == snapshot.query(path, "cpu", -3, 30)
+    assert list(snapshot.iter_query(path, "cpu", 100, 200)) == []
+    with pytest.raises(ValueError, match="start must not be after end"):
+        snapshot.iter_query(path, "cpu", 5, 4)
+    with pytest.raises(KeyError):
+        list(snapshot.iter_query(path, "missing", 0, 1))
+
+
+def test_a_streamed_query_holds_one_chunk_instead_of_the_whole_window(tmp_path):
+    import tracemalloc
+
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=128)
+    for timestamp in range(50_000):
+        store.append("cpu", timestamp, float(timestamp % 97))
+    snapshot.save(store, path)
+
+    tracemalloc.start()
+    collected = snapshot.query(path, "cpu", 0, 49_999)
+    collected_peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert len(collected) == 50_000
+
+    tracemalloc.start()
+    streamed = 0
+    for _ in snapshot.iter_query(path, "cpu", 0, 49_999):
+        streamed += 1
+    streamed_peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert streamed == 50_000
+    assert streamed_peak * 4 < collected_peak
