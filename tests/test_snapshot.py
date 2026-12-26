@@ -1,6 +1,7 @@
 """Snapshots survive reopening without replacing the codec with a row per sample."""
 
 import sqlite3
+import struct
 from contextlib import closing
 
 import pytest
@@ -139,3 +140,45 @@ def test_a_streamed_query_holds_one_chunk_instead_of_the_whole_window(tmp_path):
     tracemalloc.stop()
     assert streamed == 50_000
     assert streamed_peak * 4 < collected_peak
+
+
+def test_compaction_merges_chunks_and_keeps_every_sample_bit_exact(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    values = [0.1, -0.0, float("inf"), 1e-320, 2.5, -7.25, 0.0, 3.0, 9.5, 1.0, 2.0, 3.0]
+    store = Store(chunk_samples=4)
+    for index, value in enumerate(values):
+        store.append("cpu", index * 10, value)
+    snapshot.save(store, path)
+    assert snapshot.inventory(path)[0].chunks == 3
+    result = snapshot.compact(path, chunk_samples=16)
+    after = snapshot.inventory(path)[0]
+    assert (result.chunks_before, result.chunks_after, after.chunks) == (3, 1, 1)
+    assert result.series == 1 and result.samples == len(values) == after.samples
+    assert result.bytes_after <= result.bytes_before
+    assert [struct.pack("<d", value) for _, value in snapshot.query(path, "cpu", -(10**18), 10**18)] == [
+        struct.pack("<d", value) for value in values
+    ]
+
+
+def test_compaction_keeps_the_span_trigger_so_a_time_split_stays_split(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=128, max_span=100)
+    for timestamp in (0, 10, 20, 200, 210, 220):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    assert snapshot.inventory(path)[0].chunks == 2
+    snapshot.compact(path)
+    assert snapshot.inventory(path)[0].chunks == 2
+    assert [timestamp for timestamp, _ in snapshot.query(path, "cpu", 0, 300)] == [0, 10, 20, 200, 210, 220]
+
+
+def test_compaction_refuses_a_chunk_size_the_store_cannot_use_and_leaves_the_file_alone(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(8):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="at least two samples"):
+        snapshot.compact(path, chunk_samples=1)
+    assert path.read_bytes() == before

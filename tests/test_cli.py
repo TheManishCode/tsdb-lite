@@ -72,3 +72,17 @@ def test_append_merges_csv_into_existing_snapshot_only_if_all_rows_are_valid(tmp
     assert main(["append", str(incoming), str(target)]) == 2
     assert "line 3" in capsys.readouterr().err
     assert target.read_bytes() == before
+
+
+def test_compact_reports_the_chunk_and_size_change(tmp_path, capsys):
+    source = tmp_path / "incoming.csv"
+    source.write_text("series,timestamp,value\n" + "".join(f"cpu,{i},{i}.5\n" for i in range(12)), encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(source), str(target), "--chunk-samples", "4"]) == 0
+    capsys.readouterr()
+    assert main(["compact", str(target), "--chunk-samples", "16"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "series,samples,chunks_before,chunks_after,bytes_before,bytes_after"
+    assert out[1].split(",")[:4] == ["1", "12", "3", "1"]
+    assert main(["query", str(target), "cpu", "0", "11"]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == "0,0.5"

@@ -13,7 +13,7 @@ from tempfile import mkstemp
 from tsdb.codec import decode_series
 from tsdb.store import Chunk, Store
 
-__all__ = ["SeriesStats", "inventory", "iter_query", "load", "query", "save"]
+__all__ = ["Compaction", "SeriesStats", "compact", "inventory", "iter_query", "load", "query", "save"]
 
 _APPLICATION_ID = int.from_bytes(b"TSDB", "big")
 _VERSION = 1
@@ -84,15 +84,21 @@ def _chunk(start: object, end: object, samples: object, payload: object) -> Chun
     return Chunk(payload=payload, start=start, end=end, samples=samples)
 
 
-def load(path: Path) -> Store:
-    """Load an existing snapshot; compressed sample bytes stay compressed until queried."""
+def _settings(path: Path) -> tuple[int, int | None]:
     with _open_snapshot(path) as db:
         rows = db.execute("SELECT chunk_samples, max_span FROM settings LIMIT 2").fetchall()
-        if len(rows) != 1:
-            raise ValueError("snapshot must contain exactly one settings row")
-        chunk_samples, max_span = rows[0]
-        if type(chunk_samples) is not int or (max_span is not None and type(max_span) is not int):
-            raise ValueError("invalid snapshot settings")
+    if len(rows) != 1:
+        raise ValueError("snapshot must contain exactly one settings row")
+    chunk_samples, max_span = rows[0]
+    if type(chunk_samples) is not int or (max_span is not None and type(max_span) is not int):
+        raise ValueError("invalid snapshot settings")
+    return chunk_samples, max_span
+
+
+def load(path: Path) -> Store:
+    """Load an existing snapshot; compressed sample bytes stay compressed until queried."""
+    chunk_samples, max_span = _settings(path)
+    with _open_snapshot(path) as db:
         store = Store(chunk_samples=chunk_samples, max_span=max_span)
         for series, start, end, samples, payload in db.execute(
             "SELECT series, start, end, samples, payload FROM chunks ORDER BY series, start"
@@ -169,3 +175,45 @@ def _iter_query(path: Path, series: str, start: int, end: int) -> Iterator[tuple
             for timestamp, value in zip(timestamps, values, strict=True):
                 if low <= timestamp <= high:
                     yield timestamp, value
+
+
+@dataclass(frozen=True)
+class Compaction:
+    """What re-encoding a snapshot did: the samples, the chunks and the file size before and after."""
+
+    series: int
+    samples: int
+    chunks_before: int
+    chunks_after: int
+    bytes_before: int
+    bytes_after: int
+
+
+def compact(path: Path, *, chunk_samples: int | None = None) -> Compaction:
+    """Re-encode every series in a snapshot, merging adjacent chunks up to ``chunk_samples``.
+
+    A snapshot written with a small chunk size keeps that chunk count for good: the sample-count trigger only ever
+    runs forward. Re-encoding merges neighbouring chunks of one series into fuller ones, which removes per-chunk
+    overhead from both the file and every query. Every sample is preserved bit for bit, and the snapshot's span
+    trigger is kept, so chunks split by a time limit stay split. The whole snapshot is decoded in the process, so a
+    snapshot larger than memory is not a candidate; the replacement is atomic, so a failure leaves the original.
+    """
+    before = path.stat().st_size
+    summaries = inventory(path)
+    stored_samples, stored_span = _settings(path)
+    target = stored_samples if chunk_samples is None else chunk_samples
+    store = Store(chunk_samples=target, max_span=stored_span)
+    for summary in summaries:
+        for timestamp, value in _iter_query(path, summary.series, -(1 << 63), (1 << 63) - 1):
+            store.append(summary.series, timestamp, value)
+    chunks_after = sum(store.chunks(summary.series) for summary in summaries)
+    samples = sum(store.samples(summary.series) for summary in summaries)
+    save(store, path)
+    return Compaction(
+        series=len(summaries),
+        samples=samples,
+        chunks_before=sum(summary.chunks for summary in summaries),
+        chunks_after=chunks_after,
+        bytes_before=before,
+        bytes_after=path.stat().st_size,
+    )

@@ -43,6 +43,9 @@ def main(argv: list[str] | None = None) -> int:
     append = commands.add_parser("append", help="add a CSV batch to an existing snapshot")
     append.add_argument("source", type=Path, help="UTF-8 CSV with series,timestamp,value columns")
     append.add_argument("snapshot", type=Path)
+    compacter = commands.add_parser("compact", help="re-encode a snapshot, merging chunks up to a chunk size")
+    compacter.add_argument("snapshot", type=Path)
+    compacter.add_argument("--chunk-samples", type=int, help="chunk size to re-encode with (default: the stored one)")
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
     series.add_argument("snapshot", type=Path)
     query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
@@ -57,6 +60,20 @@ def main(argv: list[str] | None = None) -> int:
             _import_csv(args.source, args.snapshot, store=store)
         elif args.command == "append":
             _import_csv(args.source, args.snapshot, store=snapshot.load(args.snapshot))
+        elif args.command == "compact":
+            result = snapshot.compact(args.snapshot, chunk_samples=args.chunk_samples)
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "samples", "chunks_before", "chunks_after", "bytes_before", "bytes_after"))
+            writer.writerow(
+                (
+                    result.series,
+                    result.samples,
+                    result.chunks_before,
+                    result.chunks_after,
+                    result.bytes_before,
+                    result.bytes_after,
+                )
+            )
         elif args.command == "series":
             summaries = snapshot.inventory(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")
