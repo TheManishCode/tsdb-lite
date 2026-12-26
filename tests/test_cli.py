@@ -41,3 +41,16 @@ def test_import_rejects_aliased_input_and_query_reports_unknown_series(tmp_path,
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "unknown series" in captured.err
+
+
+def test_series_lists_snapshot_names_counts_and_bounds_as_csv(tmp_path, capsys):
+    incoming = tmp_path / "metrics.csv"
+    target = tmp_path / "metrics.sqlite"
+    incoming.write_text('series,timestamp,value\nmemory,14,2\n"cpu,total",-5,1\n"cpu,total",5,3\n', encoding="utf-8")
+    assert main(["import", str(incoming), str(target), "--chunk-samples", "2"]) == 0
+    assert main(["series", str(target)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "series,samples,chunks,first_timestamp,last_timestamp",
+        '"cpu,total",2,1,-5,5',
+        "memory,1,1,14,14",
+    ]

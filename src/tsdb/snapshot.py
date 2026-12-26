@@ -6,13 +6,14 @@ import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import mkstemp
 
 from tsdb.codec import decode_series
 from tsdb.store import Chunk, Store
 
-__all__ = ["load", "query", "save"]
+__all__ = ["SeriesStats", "inventory", "load", "query", "save"]
 
 _APPLICATION_ID = int.from_bytes(b"TSDB", "big")
 _VERSION = 1
@@ -104,6 +105,27 @@ def load(path: Path) -> Store:
                 raise ValueError(f"overlapping snapshot chunks for {series!r}")
             chunks.append(chunk)
         return store
+
+
+@dataclass(frozen=True)
+class SeriesStats:
+    """Stored counts and inclusive timestamp bounds for one series."""
+
+    series: str
+    samples: int
+    chunks: int
+    first_timestamp: int
+    last_timestamp: int
+
+
+def inventory(path: Path) -> list[SeriesStats]:
+    """Summarize series from chunk metadata without loading or decoding any payloads."""
+    with _open_snapshot(path) as db:
+        rows = db.execute(
+            """SELECT series, sum(samples), count(*), min(start), max(end)
+               FROM chunks GROUP BY series ORDER BY series"""
+        )
+        return [SeriesStats(*row) for row in rows]
 
 
 def query(path: Path, series: str, start: int, end: int) -> list[tuple[int, float]]:

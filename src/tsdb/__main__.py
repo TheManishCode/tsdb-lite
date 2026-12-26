@@ -1,4 +1,4 @@
-"""Import CSV samples into a snapshot, or query a snapshot as CSV."""
+"""Import CSV samples, list stored series, or query a snapshot as CSV."""
 
 from __future__ import annotations
 
@@ -41,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
     importer.add_argument("snapshot", type=Path)
     importer.add_argument("--chunk-samples", type=int, default=128)
     importer.add_argument("--max-span", type=int)
+    series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
+    series.add_argument("snapshot", type=Path)
     query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
     query.add_argument("snapshot", type=Path)
     query.add_argument("series")
@@ -50,6 +52,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "import":
             _import_csv(args.source, args.snapshot, chunk_samples=args.chunk_samples, max_span=args.max_span)
+        elif args.command == "series":
+            summaries = snapshot.inventory(args.snapshot)
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "samples", "chunks", "first_timestamp", "last_timestamp"))
+            writer.writerows(
+                (row.series, row.samples, row.chunks, row.first_timestamp, row.last_timestamp) for row in summaries
+            )
         else:
             try:
                 found = snapshot.query(args.snapshot, args.series, args.start, args.end)
