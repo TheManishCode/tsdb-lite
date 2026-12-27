@@ -206,28 +206,56 @@ def compact(path: Path, *, chunk_samples: int | None = None) -> Compaction:
     A snapshot written with a small chunk size keeps that chunk count for good: the sample-count trigger only ever
     runs forward. Re-encoding merges neighbouring chunks of one series into fuller ones, which removes per-chunk
     overhead from both the file and every query. Every sample is preserved bit for bit, and the snapshot's span
-    trigger is kept, so chunks split by a time limit stay split. The whole snapshot is decoded in the process, so a
-    snapshot larger than memory is not a candidate; the replacement is atomic, so a failure leaves the original.
+    trigger is kept, so chunks split by a time limit stay split. Chunks are written to the new file as they are sealed,
+    so the peak memory is a few chunks rather than the whole snapshot, and the replacement is atomic.
     """
     before = path.stat().st_size
     summaries = inventory(path)
     stored_samples, stored_span = _settings(path)
     target = stored_samples if chunk_samples is None else chunk_samples
-    store = Store(chunk_samples=target, max_span=stored_span)
-    for summary in summaries:
-        for timestamp, value in _iter_query(path, summary.series, -(1 << 63), (1 << 63) - 1):
-            store.append(summary.series, timestamp, value)
-    chunks_after = sum(store.chunks(summary.series) for summary in summaries)
-    samples = sum(store.samples(summary.series) for summary in summaries)
-    save(store, path)
+    Store(chunk_samples=target, max_span=stored_span)  # refuse an impossible chunk size before writing anything
+    fd, name = mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    os.close(fd)
+    temporary = Path(name)
+    chunks_after = 0
+    try:
+        with closing(sqlite3.connect(temporary)) as out, out:
+            out.executescript(_SCHEMA)
+            out.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+            out.execute(f"PRAGMA user_version = {_VERSION}")
+            out.execute("INSERT INTO settings VALUES (?, ?)", (target, stored_span))
+            for summary in summaries:
+                store = Store(chunk_samples=target, max_span=stored_span)
+                for timestamp, value in _iter_query(path, summary.series, -(1 << 63), (1 << 63) - 1):
+                    store.append(summary.series, timestamp, value)
+                    chunks_after += _write_sealed(out, store, summary.series)
+                store.flush()
+                chunks_after += _write_sealed(out, store, summary.series)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return Compaction(
         series=len(summaries),
-        samples=samples,
+        samples=sum(summary.samples for summary in summaries),
         chunks_before=sum(summary.chunks for summary in summaries),
         chunks_after=chunks_after,
         bytes_before=before,
         bytes_after=path.stat().st_size,
     )
+
+
+def _write_sealed(db: sqlite3.Connection, store: Store, series: str) -> int:
+    """Move the chunks a store has sealed to the file and drop them from memory, so a series never has to fit."""
+    sealed = store._series.get(series, [])
+    if not sealed:
+        return 0
+    db.executemany(
+        "INSERT INTO chunks VALUES (?, ?, ?, ?, ?)",
+        ((series, chunk.start, chunk.end, chunk.samples, chunk.payload) for chunk in sealed),
+    )
+    count = len(sealed)
+    sealed.clear()
+    return count
 
 
 @dataclass(frozen=True)

@@ -101,8 +101,19 @@ Measured on 20,000 samples whose values cycle modulo 97, written with 16-sample 
 | before | 1,250 | 98,304 | 39.32 |
 | after | 157 | 49,152 | 19.66 |
 
-The compaction took 119 ms and returned every row unchanged. It decodes the whole snapshot while it works, so this is
-for snapshots that fit in memory, not for a store larger than the machine.
+The compaction took 119 ms and returned every row unchanged.
+
+Chunks are written to the new file as they are sealed, so the peak memory is a few chunks rather than the whole
+snapshot. Measured on 200,000 samples written with 16-sample chunks and compacted to 128 (12,500 chunks to 1,563,
+2,248,704 bytes to 1,617,920):
+
+| compaction | wall clock | peak traced memory |
+| --- | --- | --- |
+| re-encoded in memory, then saved | 4.81 s | 1.82 MiB |
+| written chunk by chunk | 4.90 s | 0.04 MiB |
+
+The output is identical either way: the same chunks, the same bytes, and `verify` reports no problems. The clock is
+unchanged because the work is the same; the peak is what the change is for.
 
 ### Streaming a window
 
