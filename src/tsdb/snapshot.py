@@ -13,7 +13,18 @@ from tempfile import mkstemp
 from tsdb.codec import decode_series
 from tsdb.store import Chunk, Store
 
-__all__ = ["Compaction", "SeriesStats", "compact", "inventory", "iter_query", "load", "query", "save"]
+__all__ = [
+    "Compaction",
+    "SeriesStats",
+    "Verification",
+    "compact",
+    "inventory",
+    "iter_query",
+    "load",
+    "query",
+    "save",
+    "verify",
+]
 
 _APPLICATION_ID = int.from_bytes(b"TSDB", "big")
 _VERSION = 1
@@ -217,3 +228,52 @@ def compact(path: Path, *, chunk_samples: int | None = None) -> Compaction:
         bytes_before=before,
         bytes_after=path.stat().st_size,
     )
+
+
+@dataclass(frozen=True)
+class Verification:
+    """What a full read of a snapshot found: the counts, and anything that does not decode or match its metadata."""
+
+    series: int
+    chunks: int
+    samples: int
+    problems: tuple[str, ...]
+
+
+def verify(path: Path) -> Verification:
+    """Decode every chunk in a snapshot and check it against the metadata that indexes it.
+
+    A query only opens the chunks its window touches, so damage in an untouched chunk stays hidden until someone asks
+    for that window. This reads all of them and reports what it finds instead of raising on the first bad one, which is
+    what makes it usable on a snapshot that is already suspect.
+    """
+    problems: list[str] = []
+    series_names: set[str] = set()
+    series_seen: dict[str, int] = {}
+    samples = 0
+    chunks = 0
+    with _open_snapshot(path) as db:
+        rows = db.execute("SELECT series, start, end, samples, payload FROM chunks ORDER BY series, start")
+        for series, start, end, count, payload in rows:
+            chunks += 1
+            previous = series_seen.get(series)
+            if not isinstance(series, str):
+                problems.append(f"chunk {chunks} has no series name")
+                continue
+            series_names.add(series)
+            try:
+                chunk = _chunk(start, end, count, payload)
+                timestamps, values = decode_series(chunk.payload)
+            except (ValueError, EOFError) as error:
+                problems.append(f"{series} at {start}: {error}")
+                continue
+            if previous is not None and chunk.start <= previous:
+                problems.append(f"{series} at {chunk.start}: chunks overlap or are out of order")
+            series_seen[series] = chunk.end
+            if len(timestamps) != chunk.samples or (timestamps[0], timestamps[-1]) != (chunk.start, chunk.end):
+                problems.append(f"{series} at {chunk.start}: decoded samples do not match the chunk metadata")
+                continue
+            if any(later <= earlier for earlier, later in zip(timestamps, timestamps[1:], strict=False)):
+                problems.append(f"{series} at {chunk.start}: timestamps are not strictly increasing")
+            samples += len(timestamps)
+    return Verification(series=len(series_names), chunks=chunks, samples=samples, problems=tuple(problems))

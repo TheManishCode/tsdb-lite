@@ -86,3 +86,23 @@ def test_compact_reports_the_chunk_and_size_change(tmp_path, capsys):
     assert out[1].split(",")[:4] == ["1", "12", "3", "1"]
     assert main(["query", str(target), "cpu", "0", "11"]) == 0
     assert capsys.readouterr().out.splitlines()[1] == "0,0.5"
+
+
+def test_verify_exits_clean_on_a_healthy_snapshot_and_one_on_a_damaged_one(tmp_path, capsys):
+    source = tmp_path / "incoming.csv"
+    source.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\ncpu,3,3.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(source), str(target)]) == 0
+    capsys.readouterr()
+    assert main(["verify", str(target)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "series,chunks,samples,problems"
+    assert out[1] == "1,1,3,0"
+    import sqlite3
+
+    with sqlite3.connect(target) as db:
+        db.execute("UPDATE chunks SET payload = 'not a BLOB'")
+    assert main(["verify", str(target)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out.splitlines()[1] == "1,1,0,1"
+    assert "problem: cpu at 1:" in captured.err

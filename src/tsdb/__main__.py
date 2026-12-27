@@ -46,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     compacter = commands.add_parser("compact", help="re-encode a snapshot, merging chunks up to a chunk size")
     compacter.add_argument("snapshot", type=Path)
     compacter.add_argument("--chunk-samples", type=int, help="chunk size to re-encode with (default: the stored one)")
+    verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
+    verifier.add_argument("snapshot", type=Path)
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
     series.add_argument("snapshot", type=Path)
     query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
@@ -74,6 +76,15 @@ def main(argv: list[str] | None = None) -> int:
                     result.bytes_after,
                 )
             )
+        elif args.command == "verify":
+            report = snapshot.verify(args.snapshot)
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "chunks", "samples", "problems"))
+            writer.writerow((report.series, report.chunks, report.samples, len(report.problems)))
+            for problem in report.problems:
+                print(f"problem: {problem}", file=sys.stderr)
+            if report.problems:
+                return 1
         elif args.command == "series":
             summaries = snapshot.inventory(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")

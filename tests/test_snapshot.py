@@ -182,3 +182,41 @@ def test_compaction_refuses_a_chunk_size_the_store_cannot_use_and_leaves_the_fil
     with pytest.raises(ValueError, match="at least two samples"):
         snapshot.compact(path, chunk_samples=1)
     assert path.read_bytes() == before
+
+
+def test_verification_of_a_healthy_snapshot_reports_its_counts_and_no_problems(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(12):
+        store.append("cpu", timestamp, float(timestamp))
+    store.append("mem", 1, 2.0)
+    snapshot.save(store, path)
+    report = snapshot.verify(path)
+    assert report.problems == ()
+    assert (report.series, report.chunks, report.samples) == (2, 4, 13)
+
+
+def test_verification_names_a_chunk_that_no_longer_decodes(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(12):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE chunks SET payload = 'not a BLOB' WHERE series = 'cpu' AND start = 4")
+    report = snapshot.verify(path)
+    assert len(report.problems) == 1
+    assert report.problems[0].startswith("cpu at 4:")
+    assert report.samples == 8  # the two chunks that still decode
+
+
+def test_verification_reports_overlapping_chunks_instead_of_raising(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(12):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE chunks SET end = 100 WHERE series = 'cpu' AND start = 0")
+    report = snapshot.verify(path)
+    assert any("overlap or are out of order" in problem for problem in report.problems)

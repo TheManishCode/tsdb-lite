@@ -124,7 +124,10 @@ replaces the whole snapshot, so use a single writer; an invalid batch leaves the
 even if the window is empty. It streams: each chunk is decoded and written as it is reached, so a window larger than
 memory can be redirected to a file. `series` lists each stored name, its sample and chunk counts, and its first and last
 timestamps without decoding samples. `compact` re-encodes a snapshot, merging neighbouring chunks up to
-`--chunk-samples`, and reports the chunk and byte counts on both sides. Diagnostics go to stderr.
+`--chunk-samples`, and reports the chunk and byte counts on both sides. `verify` decodes every chunk and checks it
+against the metadata that indexes it, reporting each problem on stderr and exiting `1` when it finds one, because a
+query only opens the chunks its window touches and damage elsewhere stays hidden until someone asks for that window.
+Diagnostics go to stderr.
 
 The Python API is available for callers that work with samples directly:
 
