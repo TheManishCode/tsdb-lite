@@ -70,6 +70,22 @@ Timestamps are signed 64-bit integers. A chunk cannot encode a change in the sam
 signed 32-bit delta-of-delta field. The store starts a fresh chunk before such a sample rather than failing a
 subsequent read or discarding data.
 
+### Appending without rewriting
+
+`tsdb.snapshot.append_rows(path, rows)` adds a batch in one transaction. For each series it re-encodes only the last
+chunk, and only when that chunk is not already full; everything before it is left exactly as it was. Loading a snapshot,
+appending and saving again rewrites every row, so the cost of one small batch used to be the whole file.
+
+Measured on a 200,000-sample snapshot (1.6 MB, 64.72 bits/sample) with a 100-sample batch:
+
+| write | wall clock | peak traced memory |
+| --- | --- | --- |
+| load, append, save | 15 ms | 1.81 MiB |
+| `append_rows` | 5 ms | 0.02 MiB |
+
+Both numbers for the first row grow with the file; the second row does not, because it touches one chunk and the
+transaction. A full last chunk is left alone, which a test asserts by counting what was written.
+
 ### Compacting a snapshot
 
 The sample-count trigger only ever runs forward, so a snapshot written with a small chunk size keeps that chunk count
@@ -118,8 +134,9 @@ tsdb-lite query metrics.sqlite cpu 1700000000 1700000000
 The input columns are `series,timestamp,value` in that order. Timestamps must increase within each series, but series
 can be interleaved. `import` replaces the destination snapshot only after the entire CSV has been read and validated.
 To add another batch, run `tsdb-lite append more.csv metrics.sqlite`. `append` requires an existing snapshot,
-keeps its chunk settings, and refuses timestamps at or before the last stored sample for that series. It reads and
-replaces the whole snapshot, so use a single writer; an invalid batch leaves the previous snapshot unchanged.
+keeps its chunk settings, and refuses timestamps at or before the last stored sample for that series. It writes only the
+chunks the batch needs, in one transaction, so an invalid batch leaves the previous snapshot unchanged and a large file
+is not rewritten; use a single writer.
 `query` reads only matching chunk payloads from the snapshot and prints `timestamp,value` CSV to stdout, with a header
 even if the window is empty. It streams: each chunk is decoded and written as it is reached, so a window larger than
 memory can be redirected to a file. `series` lists each stored name, its sample and chunk counts, and its first and last

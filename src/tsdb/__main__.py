@@ -12,6 +12,33 @@ from tsdb import snapshot
 from tsdb.store import Store
 
 
+def _read_csv(source: Path, stored: dict[str, int] | None = None) -> list[tuple[str, int, float]]:
+    """Every row of the CSV, validated; nothing is written until all of it has been read.
+
+    ``stored`` maps a series to its newest stored timestamp, so a batch that goes backwards is refused with the line
+    that did it, before anything touches the snapshot.
+    """
+    rows: list[tuple[str, int, float]] = []
+    newest: dict[str, int] = dict(stored or {})
+    with source.open(encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, strict=True)
+        try:
+            if next(reader, None) != ["series", "timestamp", "value"]:
+                raise ValueError("expected header series,timestamp,value")
+            for row in reader:
+                if len(row) != 3 or not row[0].strip():
+                    raise ValueError("expected a non-empty series, a timestamp and a value")
+                series, timestamp, value = row[0], int(row[1]), float(row[2])
+                previous = newest.get(series)
+                if previous is not None and timestamp <= previous:
+                    raise ValueError(f"{series}: samples must be strictly increasing ({timestamp} after {previous})")
+                newest[series] = timestamp
+                rows.append((series, timestamp, value))
+        except (ValueError, csv.Error) as error:
+            raise ValueError(f"{source}: line {max(1, reader.line_num)}: {error}") from error
+    return rows
+
+
 def _import_csv(source: Path, destination: Path, *, store: Store) -> None:
     try:
         if destination.samefile(source):
@@ -61,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
             store = Store(chunk_samples=args.chunk_samples, max_span=args.max_span)
             _import_csv(args.source, args.snapshot, store=store)
         elif args.command == "append":
-            _import_csv(args.source, args.snapshot, store=snapshot.load(args.snapshot))
+            snapshot.append_rows(args.snapshot, _read_csv(args.source, snapshot.last_timestamps(args.snapshot)))
         elif args.command == "compact":
             result = snapshot.compact(args.snapshot, chunk_samples=args.chunk_samples)
             writer = csv.writer(sys.stdout, lineterminator="\n")

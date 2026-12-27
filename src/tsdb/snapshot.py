@@ -277,3 +277,72 @@ def verify(path: Path) -> Verification:
                 problems.append(f"{series} at {chunk.start}: timestamps are not strictly increasing")
             samples += len(timestamps)
     return Verification(series=len(series_names), chunks=chunks, samples=samples, problems=tuple(problems))
+
+
+@dataclass(frozen=True)
+class Appended:
+    """What a batch write wrote: the series it touched, the chunks it stored, and the samples in them.
+
+    ``samples`` counts everything written, which includes the re-encoded tail of a series whose last chunk was not full.
+    """
+
+    series: int
+    chunks: int
+    samples: int
+
+
+def last_timestamps(path: Path) -> dict[str, int]:
+    """The newest stored timestamp per series, from chunk metadata, without decoding anything."""
+    with _open_snapshot(path) as db:
+        return {series: end for series, end in db.execute("SELECT series, max(end) FROM chunks GROUP BY series")}
+
+
+def append_rows(path: Path, rows: list[tuple[str, int, float]]) -> Appended:
+    """Add samples to a snapshot in one transaction, re-encoding only the last chunk of each series.
+
+    Loading a snapshot and saving it again rewrites every row, so appending a day's batch to a large file costs the
+    whole file in time and in memory. This writes just the new chunks: for a series whose last chunk is not full, that
+    chunk is decoded, deleted and re-encoded with the new samples, so the invariant a full re-encode would produce
+    still holds. A failure rolls the transaction back and leaves the snapshot exactly as it was.
+    """
+    if not rows:
+        return Appended(series=0, chunks=0, samples=0)
+    chunk_samples, max_span = _settings(path)
+    batches: dict[str, list[tuple[int, float]]] = {}
+    for series, timestamp, value in rows:
+        batches.setdefault(series, []).append((timestamp, value))
+    written_chunks = 0
+    written_samples = 0
+    with closing(sqlite3.connect(path)) as db, db:
+        if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
+            raise ValueError("not a tsdb-lite snapshot")
+        for series, batch in batches.items():
+            store = Store(chunk_samples=chunk_samples, max_span=max_span)
+            last = db.execute(
+                "SELECT start, end, samples, payload FROM chunks WHERE series = ? ORDER BY start DESC LIMIT 1",
+                (series,),
+            ).fetchone()
+            if last is not None:
+                previous = _chunk(*last)
+                if batch[0][0] <= previous.end:
+                    raise ValueError(
+                        f"{series}: samples must be strictly increasing ({batch[0][0]} after {previous.end})"
+                    )
+                if previous.samples < chunk_samples:
+                    timestamps, values = decode_series(previous.payload)
+                    if len(timestamps) != previous.samples:
+                        raise ValueError("decoded chunk does not match snapshot metadata")
+                    db.execute("DELETE FROM chunks WHERE series = ? AND start = ?", (series, previous.start))
+                    for timestamp, value in zip(timestamps, values, strict=True):
+                        store.append(series, timestamp, value)
+            for timestamp, value in batch:
+                store.append(series, timestamp, value)
+            store.flush()
+            chunks = store._series.get(series, [])
+            db.executemany(
+                "INSERT INTO chunks VALUES (?, ?, ?, ?, ?)",
+                ((series, chunk.start, chunk.end, chunk.samples, chunk.payload) for chunk in chunks),
+            )
+            written_chunks += len(chunks)
+            written_samples += sum(chunk.samples for chunk in chunks)
+    return Appended(series=len(batches), chunks=written_chunks, samples=written_samples)

@@ -220,3 +220,47 @@ def test_verification_reports_overlapping_chunks_instead_of_raising(tmp_path):
         db.execute("UPDATE chunks SET end = 100 WHERE series = 'cpu' AND start = 0")
     report = snapshot.verify(path)
     assert any("overlap or are out of order" in problem for problem in report.problems)
+
+
+def test_a_batch_append_rewrites_only_the_series_tail(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(10):
+        store.append("cpu", timestamp, float(timestamp))
+    store.append("mem", 1, 5.0)
+    snapshot.save(store, path)
+    untouched = snapshot.query(path, "mem", -(10**18), 10**18)
+    result = snapshot.append_rows(path, [("cpu", 10, 10.0), ("cpu", 11, 11.0), ("disk", 1, 3.0)])
+    assert (result.series, result.chunks, result.samples) == (2, 2, 5)  # cpu's two-sample tail plus disk's one
+    summary = {row.series: row for row in snapshot.inventory(path)}
+    assert summary["cpu"].samples == 12 and summary["cpu"].chunks == 3
+    assert summary["mem"].samples == 1 and summary["mem"].chunks == 1
+    assert snapshot.query(path, "mem", -(10**18), 10**18) == untouched
+    assert snapshot.query(path, "cpu", 8, 11) == [(8, 8.0), (9, 9.0), (10, 10.0), (11, 11.0)]
+    assert snapshot.query(path, "disk", 0, 2) == [(1, 3.0)]
+    assert snapshot.verify(path).problems == ()
+
+
+def test_a_batch_append_refuses_a_backwards_row_and_leaves_the_file_alone(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(6):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="strictly increasing"):
+        snapshot.append_rows(path, [("cpu", 6, 6.0), ("cpu", 3, 3.0)])
+    assert path.read_bytes() == before
+    assert snapshot.query(path, "cpu", 0, 9) == [(timestamp, float(timestamp)) for timestamp in range(6)]
+
+
+def test_a_batch_append_keeps_a_full_last_chunk_untouched(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(8):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    result = snapshot.append_rows(path, [("cpu", 8, 8.0)])
+    assert (result.chunks, result.samples) == (1, 1)  # the full chunk was not decoded and rewritten
+    assert snapshot.inventory(path)[0].chunks == 3
+    assert snapshot.last_timestamps(path) == {"cpu": 8}
