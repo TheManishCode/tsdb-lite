@@ -264,3 +264,21 @@ def test_a_batch_append_keeps_a_full_last_chunk_untouched(tmp_path):
     assert (result.chunks, result.samples) == (1, 1)  # the full chunk was not decoded and rewritten
     assert snapshot.inventory(path)[0].chunks == 3
     assert snapshot.last_timestamps(path) == {"cpu": 8}
+
+
+def test_dropping_a_series_removes_only_that_series(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(12):
+        store.append("cpu", timestamp, float(timestamp))
+    store.append("mem", 1, 5.0)
+    snapshot.save(store, path)
+    before = {row.series for row in snapshot.inventory(path)}
+    assert before == {"cpu", "mem"}
+    removed = snapshot.drop_series(path, "cpu")
+    assert removed == 3
+    assert [row.series for row in snapshot.inventory(path)] == ["mem"]
+    assert snapshot.query(path, "mem", -(10**18), 10**18) == [(1, 5.0)]
+    assert snapshot.verify(path).problems == ()
+    with pytest.raises(KeyError):
+        snapshot.drop_series(path, "cpu")  # gone is gone, not silently nothing

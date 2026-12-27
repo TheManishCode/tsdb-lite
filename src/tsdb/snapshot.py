@@ -374,3 +374,18 @@ def append_rows(path: Path, rows: list[tuple[str, int, float]]) -> Appended:
             written_chunks += len(chunks)
             written_samples += sum(chunk.samples for chunk in chunks)
     return Appended(series=len(batches), chunks=written_chunks, samples=written_samples)
+
+
+def drop_series(path: Path, series: str) -> int:
+    """Remove every chunk of one series in a single transaction, and return how many chunks went.
+
+    Retention is the other half of a store: a series that is no longer collected still costs its bytes on every backup.
+    A name that is not in the snapshot raises ``KeyError`` rather than quietly doing nothing, because a silent no-op is
+    how a typo becomes a series that was never deleted.
+    """
+    with closing(sqlite3.connect(path)) as db, db:
+        if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
+            raise ValueError("not a tsdb-lite snapshot")
+        if db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
+            raise KeyError(series)
+        return db.execute("DELETE FROM chunks WHERE series = ?", (series,)).rowcount

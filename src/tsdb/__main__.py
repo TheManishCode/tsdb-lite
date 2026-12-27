@@ -73,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     compacter = commands.add_parser("compact", help="re-encode a snapshot, merging chunks up to a chunk size")
     compacter.add_argument("snapshot", type=Path)
     compacter.add_argument("--chunk-samples", type=int, help="chunk size to re-encode with (default: the stored one)")
+    dropper = commands.add_parser("drop", help="remove one series and its chunks from a snapshot")
+    dropper.add_argument("snapshot", type=Path)
+    dropper.add_argument("series")
     verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
     verifier.add_argument("snapshot", type=Path)
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
@@ -103,6 +106,14 @@ def main(argv: list[str] | None = None) -> int:
                     result.bytes_after,
                 )
             )
+        elif args.command == "drop":
+            try:
+                removed = snapshot.drop_series(args.snapshot, args.series)
+            except KeyError as error:
+                raise ValueError(f"unknown series: {args.series!r}") from error
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "chunks_removed"))
+            writer.writerow((args.series, removed))
         elif args.command == "verify":
             report = snapshot.verify(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")

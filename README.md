@@ -155,6 +155,8 @@ timestamps without decoding samples. `compact` re-encodes a snapshot, merging ne
 `--chunk-samples`, and reports the chunk and byte counts on both sides. `verify` decodes every chunk and checks it
 against the metadata that indexes it, reporting each problem on stderr and exiting `1` when it finds one, because a
 query only opens the chunks its window touches and damage elsewhere stays hidden until someone asks for that window.
+`drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
+series that is no longer collected; an unknown name is refused rather than silently doing nothing.
 Diagnostics go to stderr.
 
 The Python API is available for callers that work with samples directly:

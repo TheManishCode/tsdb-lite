@@ -106,3 +106,18 @@ def test_verify_exits_clean_on_a_healthy_snapshot_and_one_on_a_damaged_one(tmp_p
     captured = capsys.readouterr()
     assert captured.out.splitlines()[1] == "1,1,0,1"
     assert "problem: cpu at 1:" in captured.err
+
+
+def test_drop_removes_one_series_and_refuses_an_unknown_one(tmp_path, capsys):
+    source = tmp_path / "incoming.csv"
+    source.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\nmem,1,9.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(source), str(target)]) == 0
+    capsys.readouterr()
+    assert main(["drop", str(target), "cpu"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["series,chunks_removed", "cpu,1"]
+    assert main(["series", str(target)]) == 0
+    assert capsys.readouterr().out.splitlines()[1].startswith("mem,")
+    assert main(["drop", str(target), "cpu"]) == 2
+    assert "unknown series" in capsys.readouterr().err
