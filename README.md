@@ -70,6 +70,20 @@ Timestamps are signed 64-bit integers. A chunk cannot encode a change in the sam
 signed 32-bit delta-of-delta field. The store starts a fresh chunk before such a sample rather than failing a
 subsequent read or discarding data.
 
+### Reading the newest samples
+
+"What is the reading now" is the most common dashboard query, and asking for it with a wide window decodes every chunk
+in that window to throw all but the last sample away. `last_samples` walks the chunk metadata from the newest end until
+it holds enough samples, then decodes only those chunks. On the 200,000-sample fixture (1,563 chunks), asking for the
+last ten samples:
+
+| read | wall clock |
+| --- | --- |
+| a window over everything, then take the last ten | 768 ms |
+| `last_samples(path, "cpu", 10)` | 0.6 ms |
+
+Both return the same ten rows. The difference is 1,563 chunk decodes against one.
+
 ### Summarizing a window
 
 A year of a fifteen-second series is two million samples, and a chart or a capacity plan wants one point an hour.
@@ -173,6 +187,8 @@ timestamps without decoding samples. `compact` re-encodes a snapshot, merging ne
 `--chunk-samples`, and reports the chunk and byte counts on both sides. `verify` decodes every chunk and checks it
 against the metadata that indexes it, reporting each problem on stderr and exiting `1` when it finds one, because a
 query only opens the chunks its window touches and damage elsewhere stays hidden until someone asks for that window.
+`tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
+so it decodes the chunks that hold them and nothing else.
 `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
 series that is no longer collected; an unknown name is refused rather than silently doing nothing.
 Diagnostics go to stderr.

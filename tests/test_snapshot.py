@@ -327,3 +327,41 @@ def test_aggregation_refuses_a_step_or_a_name_it_cannot_use(tmp_path):
         snapshot.aggregate(path, "cpu", 0, 1, step=0)
     with pytest.raises(ValueError, match="unknown aggregation"):
         snapshot.aggregate(path, "cpu", 0, 1, step=1, how="median")
+
+
+def test_the_newest_samples_come_from_the_newest_chunks_only(tmp_path, monkeypatch):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(20):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    decoded: list[bytes] = []
+    real = snapshot.decode_series
+
+    def counting(payload: bytes):
+        decoded.append(payload)
+        return real(payload)
+
+    monkeypatch.setattr(snapshot, "decode_series", counting)
+    assert snapshot.last_samples(path, "cpu", 3) == [(17, 17.0), (18, 18.0), (19, 19.0)]
+    assert len(decoded) == 1  # five chunks in the series, one decoded
+
+
+def test_asking_for_more_than_a_series_holds_returns_all_of_it(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    for timestamp in range(6):
+        store.append("cpu", timestamp, float(timestamp))
+    snapshot.save(store, path)
+    assert snapshot.last_samples(path, "cpu", 100) == [(timestamp, float(timestamp)) for timestamp in range(6)]
+
+
+def test_the_newest_samples_refuse_a_bad_count_and_an_unknown_series(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=4)
+    store.append("cpu", 1, 1.0)
+    snapshot.save(store, path)
+    with pytest.raises(ValueError, match="count must be at least one"):
+        snapshot.last_samples(path, "cpu", 0)
+    with pytest.raises(KeyError):
+        snapshot.last_samples(path, "missing", 1)

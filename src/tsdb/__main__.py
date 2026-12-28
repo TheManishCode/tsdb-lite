@@ -73,6 +73,10 @@ def main(argv: list[str] | None = None) -> int:
     compacter = commands.add_parser("compact", help="re-encode a snapshot, merging chunks up to a chunk size")
     compacter.add_argument("snapshot", type=Path)
     compacter.add_argument("--chunk-samples", type=int, help="chunk size to re-encode with (default: the stored one)")
+    tail = commands.add_parser("tail", help="print the newest samples of one series as CSV")
+    tail.add_argument("snapshot", type=Path)
+    tail.add_argument("series")
+    tail.add_argument("-n", "--count", type=int, default=1, help="how many of the newest samples to print")
     dropper = commands.add_parser("drop", help="remove one series and its chunks from a snapshot")
     dropper.add_argument("snapshot", type=Path)
     dropper.add_argument("series")
@@ -110,6 +114,14 @@ def main(argv: list[str] | None = None) -> int:
                     result.bytes_after,
                 )
             )
+        elif args.command == "tail":
+            try:
+                newest = snapshot.last_samples(args.snapshot, args.series, args.count)
+            except KeyError as error:
+                raise ValueError(f"unknown series: {args.series!r}") from error
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("timestamp", "value"))
+            writer.writerows(newest)
         elif args.command == "drop":
             try:
                 removed = snapshot.drop_series(args.snapshot, args.series)

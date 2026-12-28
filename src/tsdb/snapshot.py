@@ -443,3 +443,35 @@ def _summarize(how: str, total: float, count: int, extreme: float, last: float) 
     if how == "last":
         return last
     return extreme
+
+
+def last_samples(path: Path, series: str, count: int) -> list[tuple[int, float]]:
+    """The newest ``count`` samples of a series, decoding only the chunks that hold them.
+
+    "What is the reading now" is the most common query a dashboard makes, and answering it with a wide window decodes
+    every chunk in that window to throw all but the last sample away. This walks the chunk metadata from the newest end
+    until it has enough samples, then decodes just those chunks.
+    """
+    if count < 1:
+        raise ValueError("count must be at least one")
+    with _open_snapshot(path) as db:
+        wanted: list[tuple[object, object, object, object]] = []
+        held = 0
+        rows = db.execute(
+            "SELECT start, end, samples, payload FROM chunks WHERE series = ? ORDER BY start DESC", (series,)
+        )
+        for row in rows:  # a cursor, so the payloads of chunks past the break are never fetched
+            wanted.append(row)
+            held += int(row[2]) if type(row[2]) is int else 0
+            if held >= count:
+                break
+        if not wanted:
+            raise KeyError(series)
+    samples: list[tuple[int, float]] = []
+    for row in reversed(wanted):
+        chunk = _chunk(*row)
+        timestamps, values = decode_series(chunk.payload)
+        if len(timestamps) != chunk.samples or (timestamps[0], timestamps[-1]) != (chunk.start, chunk.end):
+            raise ValueError("decoded chunk does not match snapshot metadata")
+        samples.extend(zip(timestamps, values, strict=True))
+    return samples[-count:]

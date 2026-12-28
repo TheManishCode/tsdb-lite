@@ -137,3 +137,17 @@ def test_query_summarizes_a_window_into_buckets_when_asked(tmp_path, capsys):
     assert "unknown aggregation" in capsys.readouterr().err
     assert main(["query", str(target), "cpu", "0", "9"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "timestamp,value"
+
+
+def test_tail_prints_the_newest_samples(tmp_path, capsys):
+    source = tmp_path / "incoming.csv"
+    source.write_text("series,timestamp,value\n" + "".join(f"cpu,{i},{i}.0\n" for i in range(6)), encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(source), str(target), "--chunk-samples", "2"]) == 0
+    capsys.readouterr()
+    assert main(["tail", str(target), "cpu", "-n", "2"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "4,4.0", "5,5.0"]
+    assert main(["tail", str(target), "cpu"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "5,5.0"]
+    assert main(["tail", str(target), "missing"]) == 2
+    assert "unknown series" in capsys.readouterr().err
