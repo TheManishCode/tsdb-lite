@@ -82,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     dropper.add_argument("series")
     verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
     verifier.add_argument("snapshot", type=Path)
+    stats = commands.add_parser("stats", help="list each series' compressed size and bits per sample as CSV")
+    stats.add_argument("snapshot", type=Path)
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
     series.add_argument("snapshot", type=Path)
     query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
@@ -139,6 +141,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"problem: {problem}", file=sys.stderr)
             if report.problems:
                 return 1
+        elif args.command == "stats":
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "samples", "chunks", "payload_bytes", "bits_per_sample"))
+            writer.writerows(
+                (row.series, row.samples, row.chunks, row.payload_bytes, f"{row.bits_per_sample:.2f}")
+                for row in snapshot.compression(args.snapshot)
+            )
         elif args.command == "series":
             summaries = snapshot.inventory(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")

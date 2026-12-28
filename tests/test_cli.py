@@ -151,3 +151,17 @@ def test_tail_prints_the_newest_samples(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "5,5.0"]
     assert main(["tail", str(target), "missing"]) == 2
     assert "unknown series" in capsys.readouterr().err
+
+
+def test_stats_prints_bits_per_sample_for_each_series(tmp_path, capsys):
+    source = tmp_path / "incoming.csv"
+    source.write_text("series,timestamp,value\n" + "".join(f"flat,{i},1.0\n" for i in range(8)), encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(source), str(target), "--chunk-samples", "4"]) == 0
+    capsys.readouterr()
+    assert main(["stats", str(target)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "series,samples,chunks,payload_bytes,bits_per_sample"
+    fields = lines[1].split(",")
+    assert fields[:3] == ["flat", "8", "2"]
+    assert float(fields[4]) > 0

@@ -475,3 +475,31 @@ def last_samples(path: Path, series: str, count: int) -> list[tuple[int, float]]
             raise ValueError("decoded chunk does not match snapshot metadata")
         samples.extend(zip(timestamps, values, strict=True))
     return samples[-count:]
+
+
+@dataclass(frozen=True)
+class Compression:
+    """What one series costs: its compressed payload bytes against the samples those bytes hold."""
+
+    series: str
+    samples: int
+    chunks: int
+    payload_bytes: int
+
+    @property
+    def bits_per_sample(self) -> float:
+        return self.payload_bytes * 8 / self.samples if self.samples else 0.0
+
+
+def compression(path: Path) -> list[Compression]:
+    """Bits per sample for each series, measured from the stored payloads rather than asserted.
+
+    This counts the compressed chunk payloads, not the SQLite page overhead around them, so it is the codec's own
+    number and not the file's size divided by the sample count. ``series`` reports the same samples and chunks.
+    """
+    with _open_snapshot(path) as db:
+        rows = db.execute(
+            """SELECT series, sum(samples), count(*), sum(length(payload))
+               FROM chunks GROUP BY series ORDER BY series"""
+        )
+        return [Compression(series=row[0], samples=row[1], chunks=row[2], payload_bytes=row[3]) for row in rows]

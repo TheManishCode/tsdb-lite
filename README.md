@@ -187,6 +187,8 @@ timestamps without decoding samples. `compact` re-encodes a snapshot, merging ne
 `--chunk-samples`, and reports the chunk and byte counts on both sides. `verify` decodes every chunk and checks it
 against the metadata that indexes it, reporting each problem on stderr and exiting `1` when it finds one, because a
 query only opens the chunks its window touches and damage elsewhere stays hidden until someone asks for that window.
+`stats metrics.sqlite` prints each series' compressed payload bytes and bits per sample, which is the codec's own number
+rather than the file's size divided by the samples.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
 so it decodes the chunks that hold them and nothing else.
 `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a

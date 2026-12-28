@@ -365,3 +365,27 @@ def test_the_newest_samples_refuse_a_bad_count_and_an_unknown_series(tmp_path):
         snapshot.last_samples(path, "cpu", 0)
     with pytest.raises(KeyError):
         snapshot.last_samples(path, "missing", 1)
+
+
+def test_compression_reports_the_codecs_own_bits_per_sample(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    store = Store(chunk_samples=8)
+    for timestamp in range(64):
+        store.append("flat", timestamp, 1.0)
+    for timestamp in range(16):
+        store.append("busy", timestamp, float((timestamp * 7919) % 101))
+    snapshot.save(store, path)
+    rows = {row.series: row for row in snapshot.compression(path)}
+    assert set(rows) == {"flat", "busy"}
+    assert (rows["flat"].samples, rows["flat"].chunks) == (64, 8)
+    assert rows["flat"].payload_bytes > 0
+    assert rows["flat"].bits_per_sample < rows["busy"].bits_per_sample  # a constant series compresses better
+    assert rows["flat"].bits_per_sample == pytest.approx(rows["flat"].payload_bytes * 8 / 64)
+    inventory = {row.series: row for row in snapshot.inventory(path)}
+    assert rows["busy"].samples == inventory["busy"].samples and rows["busy"].chunks == inventory["busy"].chunks
+
+
+def test_compression_of_an_empty_snapshot_is_no_rows(tmp_path):
+    path = tmp_path / "snapshot.sqlite"
+    snapshot.save(Store(chunk_samples=4), path)
+    assert snapshot.compression(path) == []
