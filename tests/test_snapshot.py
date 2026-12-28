@@ -282,3 +282,48 @@ def test_dropping_a_series_removes_only_that_series(tmp_path):
     assert snapshot.verify(path).problems == ()
     with pytest.raises(KeyError):
         snapshot.drop_series(path, "cpu")  # gone is gone, not silently nothing
+
+
+def _snapshot_of(path, samples, series="cpu", chunk_samples=4):
+    store = Store(chunk_samples=chunk_samples)
+    for timestamp, value in samples:
+        store.append(series, timestamp, value)
+    snapshot.save(store, path)
+    return path
+
+
+def test_aggregation_buckets_are_aligned_to_the_requested_start(tmp_path):
+    path = _snapshot_of(tmp_path / "s.sqlite", [(timestamp, float(timestamp)) for timestamp in range(100, 116)])
+    rows = snapshot.aggregate(path, "cpu", 100, 115, step=5)
+    assert [bucket for bucket, _ in rows] == [100, 105, 110, 115]
+    assert [value for _, value in rows] == [102.0, 107.0, 112.0, 115.0]  # the last bucket is partial
+
+
+def test_each_aggregation_reduces_a_bucket_the_way_it_says(tmp_path):
+    samples = [(timestamp, float((timestamp * 7) % 11)) for timestamp in range(20)]
+    path = _snapshot_of(tmp_path / "s.sqlite", samples)
+    window = [value for _, value in samples]
+    expected = {
+        "mean": sum(window) / len(window),
+        "min": min(window),
+        "max": max(window),
+        "last": window[-1],
+        "count": float(len(window)),
+    }
+    for how, value in expected.items():
+        rows = snapshot.aggregate(path, "cpu", 0, 19, step=100, how=how)
+        assert rows == [(0, value)], how
+
+
+def test_a_gap_stays_a_gap_rather_than_becoming_a_zero(tmp_path):
+    path = _snapshot_of(tmp_path / "s.sqlite", [(0, 1.0), (1, 1.0), (500, 9.0)])
+    rows = snapshot.aggregate(path, "cpu", 0, 500, step=10)
+    assert rows == [(0, 1.0), (500, 9.0)]
+
+
+def test_aggregation_refuses_a_step_or_a_name_it_cannot_use(tmp_path):
+    path = _snapshot_of(tmp_path / "s.sqlite", [(0, 1.0)])
+    with pytest.raises(ValueError, match="step must be positive"):
+        snapshot.aggregate(path, "cpu", 0, 1, step=0)
+    with pytest.raises(ValueError, match="unknown aggregation"):
+        snapshot.aggregate(path, "cpu", 0, 1, step=1, how="median")

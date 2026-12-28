@@ -121,3 +121,19 @@ def test_drop_removes_one_series_and_refuses_an_unknown_one(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines()[1].startswith("mem,")
     assert main(["drop", str(target), "cpu"]) == 2
     assert "unknown series" in capsys.readouterr().err
+
+
+def test_query_summarizes_a_window_into_buckets_when_asked(tmp_path, capsys):
+    source = tmp_path / "incoming.csv"
+    source.write_text("series,timestamp,value\n" + "".join(f"cpu,{i},{i * 2}.0\n" for i in range(10)), encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(source), str(target)]) == 0
+    capsys.readouterr()
+    assert main(["query", str(target), "cpu", "0", "9", "--step", "5", "--agg", "mean"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["bucket,value", "0,4.0", "5,14.0"]
+    assert main(["query", str(target), "cpu", "0", "9", "--step", "5", "--agg", "max"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["bucket,value", "0,8.0", "5,18.0"]
+    assert main(["query", str(target), "cpu", "0", "9", "--step", "5", "--agg", "median"]) == 2
+    assert "unknown aggregation" in capsys.readouterr().err
+    assert main(["query", str(target), "cpu", "0", "9"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "timestamp,value"

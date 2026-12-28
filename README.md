@@ -70,6 +70,22 @@ Timestamps are signed 64-bit integers. A chunk cannot encode a change in the sam
 signed 32-bit delta-of-delta field. The store starts a fresh chunk before such a sample rather than failing a
 subsequent read or discarding data.
 
+### Summarizing a window
+
+A year of a fifteen-second series is two million samples, and a chart or a capacity plan wants one point an hour.
+`aggregate` (and `iter_aggregate`, which streams) summarizes a window into buckets of a chosen size, aligned to the
+requested start so the same window always produces the same buckets, and yields each bucket as it fills.
+
+Measured on the 200,000-sample fixture, one hour per bucket:
+
+| read | rows out | wall clock | peak traced memory |
+| --- | --- | --- | --- |
+| every sample | 200,000 | 2.80 s | 22.16 MiB |
+| hourly mean | 56 | 2.78 s | 0.03 MiB |
+
+The clock is the same because every sample is still decoded; what changes is the memory and the size of the answer. A
+narrower window, or one whose chunks can be skipped, is where the time comes back.
+
 ### Appending without rewriting
 
 `tsdb.snapshot.append_rows(path, rows)` adds a batch in one transaction. For each series it re-encodes only the last
@@ -149,7 +165,9 @@ keeps its chunk settings, and refuses timestamps at or before the last stored sa
 chunks the batch needs, in one transaction, so an invalid batch leaves the previous snapshot unchanged and a large file
 is not rewritten; use a single writer.
 `query` reads only matching chunk payloads from the snapshot and prints `timestamp,value` CSV to stdout, with a header
-even if the window is empty. It streams: each chunk is decoded and written as it is reached, so a window larger than
+even if the window is empty. `--step N --agg mean|min|max|last|count` summarizes the window into buckets of N
+timestamps aligned to the requested start, printing `bucket,value`; only buckets that hold samples are printed, so a gap
+stays a gap instead of becoming a zero. It streams: each chunk is decoded and written as it is reached, so a window larger than
 memory can be redirected to a file. `series` lists each stored name, its sample and chunk counts, and its first and last
 timestamps without decoding samples. `compact` re-encodes a snapshot, merging neighbouring chunks up to
 `--chunk-samples`, and reports the chunk and byte counts on both sides. `verify` decodes every chunk and checks it

@@ -389,3 +389,57 @@ def drop_series(path: Path, series: str) -> int:
         if db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
             raise KeyError(series)
         return db.execute("DELETE FROM chunks WHERE series = ?", (series,)).rowcount
+
+
+AGGREGATIONS = ("mean", "min", "max", "last", "count")
+
+
+def aggregate(
+    path: Path, series: str, start: int, end: int, *, step: int, how: str = "mean"
+) -> list[tuple[int, float]]:
+    """Aggregate a window into fixed buckets; the collected form of :func:`iter_aggregate`."""
+    return list(iter_aggregate(path, series, start, end, step=step, how=how))
+
+
+def iter_aggregate(
+    path: Path, series: str, start: int, end: int, *, step: int, how: str = "mean"
+) -> Iterator[tuple[int, float]]:
+    """Summarize a window into buckets of ``step`` timestamps, aligned to ``start``, yielded as they are filled.
+
+    A year of a fifteen-second series is two million samples; a chart or a capacity plan needs one point an hour, not
+    two million. Buckets are aligned to the requested start rather than to the epoch, so the same window always produces
+    the same buckets. Only buckets that hold samples are yielded, so a gap stays a gap instead of becoming a zero.
+    """
+    if step <= 0:
+        raise ValueError("step must be positive")
+    if how not in AGGREGATIONS:
+        raise ValueError(f"unknown aggregation {how!r}; choose from {', '.join(AGGREGATIONS)}")
+    if start > end:
+        raise ValueError("start must not be after end")
+    bucket: int | None = None
+    total = 0.0
+    count = 0
+    extreme = 0.0
+    last = 0.0
+    for timestamp, value in _iter_query(path, series, start, end):
+        here = start + ((timestamp - start) // step) * step
+        if bucket is not None and here != bucket:
+            yield bucket, _summarize(how, total, count, extreme, last)
+            total, count = 0.0, 0
+        bucket = here
+        total += value
+        count += 1
+        extreme = value if count == 1 else (min(extreme, value) if how == "min" else max(extreme, value))
+        last = value
+    if bucket is not None:
+        yield bucket, _summarize(how, total, count, extreme, last)
+
+
+def _summarize(how: str, total: float, count: int, extreme: float, last: float) -> float:
+    if how == "mean":
+        return total / count
+    if how == "count":
+        return float(count)
+    if how == "last":
+        return last
+    return extreme

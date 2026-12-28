@@ -85,6 +85,10 @@ def main(argv: list[str] | None = None) -> int:
     query.add_argument("series")
     query.add_argument("start", type=int)
     query.add_argument("end", type=int)
+    query.add_argument(
+        "--step", type=int, help="summarize into buckets of this many timestamps instead of every sample"
+    )
+    query.add_argument("--agg", default="mean", help="mean, min, max, last or count (used with --step)")
     args = parser.parse_args(argv)
     try:
         if args.command == "import":
@@ -132,12 +136,18 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             try:
-                stream = snapshot.iter_query(args.snapshot, args.series, args.start, args.end)
+                stream = (
+                    snapshot.iter_aggregate(
+                        args.snapshot, args.series, args.start, args.end, step=args.step, how=args.agg
+                    )
+                    if args.step is not None
+                    else snapshot.iter_query(args.snapshot, args.series, args.start, args.end)
+                )
                 first = next(stream, None)  # an unknown series is refused here, before anything reaches stdout
             except KeyError as error:
                 raise ValueError(f"unknown series: {args.series!r}") from error
             writer = csv.writer(sys.stdout, lineterminator="\n")
-            writer.writerow(("timestamp", "value"))
+            writer.writerow(("bucket" if args.step is not None else "timestamp", "value"))
             if first is not None:
                 writer.writerow(first)
                 writer.writerows(stream)
