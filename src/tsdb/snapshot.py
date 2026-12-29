@@ -540,6 +540,9 @@ def merge(sources: list[Path], destination: Path) -> Merged:
     """
     if not sources:
         raise ValueError("merging needs at least one snapshot")
+    resolved = [source.resolve() for source in sources]
+    if len(set(resolved)) != len(resolved):
+        raise ValueError("a merge cannot list the same snapshot twice; every timestamp in it would be a duplicate")
     settings = {_settings(source) for source in sources}
     if len(settings) != 1:
         raise ValueError("snapshots with different chunk settings cannot be merged; compact them to one setting first")
