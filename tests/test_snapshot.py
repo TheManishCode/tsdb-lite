@@ -454,3 +454,34 @@ def test_retention_can_name_one_series_and_refuses_an_unknown_one(tmp_path):
     assert (expired.series, expired.chunks_removed) == (1, 1)
     assert snapshot.query(path, "mem", 0, 3) == [(timestamp, 2.0) for timestamp in range(4)]
     assert snapshot.query(path, "cpu", 0, 3) == [(2, 1.0), (3, 1.0)]
+
+
+def test_a_rollup_writes_the_buckets_and_leaves_the_source_alone(tmp_path):
+    source = _grid(tmp_path / "metrics.sqlite", samples=16, chunk_samples=4)
+    before = source.read_bytes()
+
+    rolled = snapshot.rollup(source, tmp_path / "hourly.sqlite", step=4, how="mean")
+
+    assert source.read_bytes() == before
+    assert (rolled.samples_before, rolled.samples_after, rolled.series) == (16, 4, 1)
+    assert snapshot.query(tmp_path / "hourly.sqlite", "cpu", 0, 15) == [(0, 1.5), (4, 5.5), (8, 9.5), (12, 13.5)]
+    assert snapshot.verify(tmp_path / "hourly.sqlite").problems == ()
+
+
+def test_a_rollup_keeps_every_series_and_refuses_to_overwrite_its_source(tmp_path):
+    path = tmp_path / "metrics.sqlite"
+    store = Store(chunk_samples=2)
+    for timestamp in range(6):
+        store.append("cpu", timestamp, float(timestamp))
+        store.append("mem", timestamp, 1.0)
+    snapshot.save(store, path)
+
+    rolled = snapshot.rollup(path, tmp_path / "hourly.sqlite", step=3, how="max")
+    assert rolled.series == 2
+    assert snapshot.query(tmp_path / "hourly.sqlite", "cpu", 0, 5) == [(0, 2.0), (3, 5.0)]
+    assert snapshot.query(tmp_path / "hourly.sqlite", "mem", 0, 5) == [(0, 1.0), (3, 1.0)]
+
+    with pytest.raises(ValueError, match="cannot overwrite its source"):
+        snapshot.rollup(path, path, step=3)
+    with pytest.raises(ValueError, match="unknown aggregation"):
+        snapshot.rollup(path, tmp_path / "bad.sqlite", step=3, how="median")

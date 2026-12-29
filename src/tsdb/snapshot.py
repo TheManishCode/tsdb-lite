@@ -16,6 +16,7 @@ from tsdb.store import Chunk, Store
 __all__ = [
     "Compaction",
     "Expired",
+    "Rollup",
     "SeriesStats",
     "Verification",
     "compact",
@@ -24,6 +25,7 @@ __all__ = [
     "iter_query",
     "load",
     "query",
+    "rollup",
     "save",
     "verify",
 ]
@@ -512,6 +514,54 @@ def iter_aggregate(
         last = value
     if bucket is not None:
         yield bucket, _summarize(how, total, count, extreme, last)
+
+
+@dataclass(frozen=True)
+class Rollup:
+    """What a downsampled copy holds next to the snapshot it came from."""
+
+    series: int
+    samples_before: int
+    samples_after: int
+    bytes_before: int
+    bytes_after: int
+
+
+def rollup(path: Path, destination: Path, *, step: int, how: str = "mean") -> Rollup:
+    """Write a snapshot of each series summarized into buckets of ``step`` timestamps.
+
+    Aggregating on every read means decoding the full window every time, and the raw samples still cost their bytes for
+    a question nobody asks at that resolution any more. This writes the summary once, into a snapshot that answers the
+    same window with a fraction of the samples. The source is opened read-only and never modified; the destination is
+    written atomically by :func:`save`, and overwriting the source is refused.
+    """
+    if step < 1:
+        raise ValueError("step must be positive")
+    if how not in AGGREGATIONS:
+        raise ValueError(f"unknown aggregation {how!r}; choose from {', '.join(AGGREGATIONS)}")
+    try:
+        if destination.samefile(path):
+            raise ValueError("a rollup cannot overwrite its source snapshot")
+    except FileNotFoundError:
+        pass  # The destination does not have to exist yet.
+    chunk_samples, max_span = _settings(path)
+    summaries = inventory(path)
+    store = Store(chunk_samples=chunk_samples, max_span=max_span)
+    samples_before = 0
+    for summary in summaries:
+        samples_before += summary.samples
+        for timestamp, value in iter_aggregate(
+            path, summary.series, summary.first_timestamp, summary.last_timestamp, step=step, how=how
+        ):
+            store.append(summary.series, timestamp, value)
+    save(store, destination)
+    return Rollup(
+        series=len(summaries),
+        samples_before=samples_before,
+        samples_after=sum(row.samples for row in inventory(destination)),
+        bytes_before=path.stat().st_size,
+        bytes_after=destination.stat().st_size,
+    )
 
 
 def _summarize(how: str, total: float, count: int, extreme: float, last: float) -> float:

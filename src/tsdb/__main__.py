@@ -84,6 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     expirer.add_argument("snapshot", type=Path)
     expirer.add_argument("before", type=int, help="drop samples stamped strictly before this timestamp")
     expirer.add_argument("--series", help="only this series (default: every series)")
+    roller = commands.add_parser("rollup", help="write a snapshot of each series summarized into buckets")
+    roller.add_argument("snapshot", type=Path)
+    roller.add_argument("destination", type=Path)
+    roller.add_argument("--step", type=int, required=True, help="bucket width in timestamp units")
+    roller.add_argument("--agg", default="mean", help="mean, min, max, last or count")
     verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
     verifier.add_argument("snapshot", type=Path)
     stats = commands.add_parser("stats", help="list each series' compressed size and bits per sample as CSV")
@@ -136,6 +141,19 @@ def main(argv: list[str] | None = None) -> int:
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "chunks_removed"))
             writer.writerow((args.series, removed))
+        elif args.command == "rollup":
+            rolled = snapshot.rollup(args.snapshot, args.destination, step=args.step, how=args.agg)
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "samples_before", "samples_after", "bytes_before", "bytes_after"))
+            writer.writerow(
+                (
+                    rolled.series,
+                    rolled.samples_before,
+                    rolled.samples_after,
+                    rolled.bytes_before,
+                    rolled.bytes_after,
+                )
+            )
         elif args.command == "expire":
             try:
                 expired = snapshot.expire(args.snapshot, args.before, series=args.series)

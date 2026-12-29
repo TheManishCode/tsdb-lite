@@ -100,6 +100,24 @@ Measured on the 200,000-sample fixture, one hour per bucket:
 The clock is the same because every sample is still decoded; what changes is the memory and the size of the answer. A
 narrower window, or one whose chunks can be skipped, is where the time comes back.
 
+### Keeping the summary instead of the samples
+
+`aggregate` summarizes a window at read time, which still decodes every sample each time someone asks. A rollup asks
+once: `rollup` writes a second snapshot holding each series summarized into buckets, and the raw samples can then leave
+retention entirely. The source is opened read-only and the copy is written atomically, so a failed pass leaves the
+original as it was.
+
+Measured on the 200,000-sample fixture, one hour per bucket:
+
+| | samples | file bytes | whole-window read | peak traced memory |
+| --- | --- | --- | --- | --- |
+| raw | 200,000 | 376,832 | 1,312 ms | 22.14 MiB |
+| hourly rollup | 56 | 12,288 | 44 ms | 0.01 MiB |
+
+The rollup itself took 0.49 s. It is a different answer, not a smaller one: the mean of each hour cannot be turned back
+into the samples it came from, which is why it is a separate file rather than a compaction. Buckets are aligned to each
+series' first timestamp, so the same source always produces the same buckets, and a gap stays a gap.
+
 ### Appending without rewriting
 
 `tsdb.snapshot.append_rows(path, rows)` adds a batch in one transaction. For each series it re-encodes only the last
@@ -210,6 +228,8 @@ query only opens the chunks its window touches and damage elsewhere stays hidden
 rather than the file's size divided by the samples.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
 so it decodes the chunks that hold them and nothing else.
+`rollup metrics.sqlite hourly.sqlite --step 3600 --agg mean` writes a second snapshot holding each series summarized
+into buckets of that width, and reports the sample and byte counts on both sides; it refuses to overwrite its source.
 `expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
 prints how many chunks it dropped without decoding, how many it decoded and rewrote, and how many samples went; `--series`
 restricts it to one series. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a

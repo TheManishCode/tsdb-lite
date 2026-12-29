@@ -184,3 +184,19 @@ def test_expire_reports_what_it_dropped_and_the_snapshot_shrinks(tmp_path, capsy
     assert capsys.readouterr().out.splitlines()[1] == "6,6.0"
     assert main(["expire", str(target), "6", "--series", "disk"]) == 2
     assert "unknown series" in capsys.readouterr().err
+
+
+def test_rollup_reports_both_sides_and_the_copy_answers_the_same_window(tmp_path, capsys):
+    incoming = tmp_path / "metrics.csv"
+    rows = "".join(f"cpu,{timestamp},{timestamp}.0\n" for timestamp in range(12))
+    incoming.write_text("series,timestamp,value\n" + rows, encoding="utf-8")
+    source = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(source), "--chunk-samples", "4"]) == 0
+    capsys.readouterr()
+
+    assert main(["rollup", str(source), str(tmp_path / "hourly.sqlite"), "--step", "4", "--agg", "max"]) == 0
+    header, counts = capsys.readouterr().out.splitlines()
+    assert header == "series,samples_before,samples_after,bytes_before,bytes_after"
+    assert counts.startswith("1,12,3,")
+    assert main(["query", str(tmp_path / "hourly.sqlite"), "cpu", "0", "11"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "0,3.0", "4,7.0", "8,11.0"]
