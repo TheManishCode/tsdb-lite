@@ -593,18 +593,28 @@ class Rollup:
     bytes_after: int
 
 
-def rollup(path: Path, destination: Path, *, step: int, how: str = "mean") -> Rollup:
+ALIGNMENTS = ("start", "epoch")
+
+
+def rollup(path: Path, destination: Path, *, step: int, how: str = "mean", align: str = "start") -> Rollup:
     """Write a snapshot of each series summarized into buckets of ``step`` timestamps.
 
     Aggregating on every read means decoding the full window every time, and the raw samples still cost their bytes for
     a question nobody asks at that resolution any more. This writes the summary once, into a snapshot that answers the
     same window with a fraction of the samples. The source is opened read-only and never modified; the destination is
     written atomically by :func:`save`, and overwriting the source is refused.
+
+    ``align="start"`` puts the first bucket at each series' own first sample, which is what :func:`aggregate` does and
+    what keeps a rollup of the same source identical however it is called. ``align="epoch"`` puts the buckets on
+    multiples of ``step`` instead, so two rollups of different windows - a month written today and the same month
+    rewritten tomorrow with more samples - agree on their bucket timestamps and can be compared row by row.
     """
     if step < 1:
         raise ValueError("step must be positive")
     if how not in AGGREGATIONS:
         raise ValueError(f"unknown aggregation {how!r}; choose from {', '.join(AGGREGATIONS)}")
+    if align not in ALIGNMENTS:
+        raise ValueError(f"unknown alignment {align!r}; choose from {', '.join(ALIGNMENTS)}")
     try:
         if destination.samefile(path):
             raise ValueError("a rollup cannot overwrite its source snapshot")
@@ -616,9 +626,10 @@ def rollup(path: Path, destination: Path, *, step: int, how: str = "mean") -> Ro
     samples_before = 0
     for summary in summaries:
         samples_before += summary.samples
-        for timestamp, value in iter_aggregate(
-            path, summary.series, summary.first_timestamp, summary.last_timestamp, step=step, how=how
-        ):
+        start = summary.first_timestamp
+        if align == "epoch":
+            start = (start // step) * step
+        for timestamp, value in iter_aggregate(path, summary.series, start, summary.last_timestamp, step=step, how=how):
             store.append(summary.series, timestamp, value)
     save(store, destination)
     return Rollup(

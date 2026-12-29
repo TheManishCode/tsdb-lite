@@ -115,8 +115,15 @@ Measured on the 200,000-sample fixture, one hour per bucket:
 | hourly rollup | 56 | 12,288 | 44 ms | 0.01 MiB |
 
 The rollup itself took 0.49 s. It is a different answer, not a smaller one: the mean of each hour cannot be turned back
-into the samples it came from, which is why it is a separate file rather than a compaction. Buckets are aligned to each
-series' first timestamp, so the same source always produces the same buckets, and a gap stays a gap.
+into the samples it came from, which is why it is a separate file rather than a compaction. A gap stays a gap.
+
+Buckets are aligned to each series' first timestamp by default, so the same source always produces the same buckets.
+That is the wrong grid for comparing two rollups: a month rolled up today and the same month rewritten tomorrow with a
+few more samples start at different samples and land on different bucket boundaries. `align="epoch"` (or
+`--align epoch`) puts the buckets on multiples of the step instead, so the two agree row by row. On a series sampled
+from 103 with a step of 10, the default grid gives one bucket at 103 while the epoch grid gives 100 and 110; a snapshot
+of the same series that also holds samples from 100 gives 100 and 110 on the epoch grid, which is what makes the two
+files comparable.
 
 ### Appending without rewriting
 
@@ -253,6 +260,8 @@ so it decodes the chunks that hold them and nothing else.
 than holding the samples, and reports the series count with the sample totals that went in and came out.
 `rollup metrics.sqlite hourly.sqlite --step 3600 --agg mean` writes a second snapshot holding each series summarized
 into buckets of that width, and reports the sample and byte counts on both sides; it refuses to overwrite its source.
+`--align epoch` puts the buckets on multiples of the step instead of at each series' first sample, which is what makes
+two rollups of different windows comparable.
 `expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
 prints how many chunks it dropped without decoding, how many it decoded and rewrote, and how many samples went; `--series`
 restricts it to one series. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a

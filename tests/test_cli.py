@@ -215,3 +215,17 @@ def test_merge_combines_two_snapshots_from_the_command_line(tmp_path, capsys):
     assert counts.split(",")[:3] == ["1", "4", "4"]
     assert main(["query", str(tmp_path / "both.sqlite"), "cpu", "0", "3"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "0,0.0", "1,1.0", "2,2.0", "3,3.0"]
+
+
+def test_rollup_can_put_its_buckets_on_epoch_multiples(tmp_path, capsys):
+    incoming = tmp_path / "metrics.csv"
+    rows = "".join(f"cpu,{timestamp},{timestamp}.0\n" for timestamp in range(103, 113))
+    incoming.write_text("series,timestamp,value\n" + rows, encoding="utf-8")
+    source = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(source), "--chunk-samples", "4"]) == 0
+    capsys.readouterr()
+
+    assert main(["rollup", str(source), str(tmp_path / "epoch.sqlite"), "--step", "10", "--align", "epoch"]) == 0
+    capsys.readouterr()
+    assert main(["query", str(tmp_path / "epoch.sqlite"), "cpu", "0", "999"]) == 0
+    assert [line.split(",")[0] for line in capsys.readouterr().out.splitlines()[1:]] == ["100", "110"]

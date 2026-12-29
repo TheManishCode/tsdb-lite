@@ -92,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
     roller.add_argument("destination", type=Path)
     roller.add_argument("--step", type=int, required=True, help="bucket width in timestamp units")
     roller.add_argument("--agg", default="mean", help="mean, min, max, last or count")
+    roller.add_argument(
+        "--align",
+        choices=("start", "epoch"),
+        default="start",
+        help="put buckets at each series' first sample (default) or on multiples of --step",
+    )
     verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
     verifier.add_argument("snapshot", type=Path)
     stats = commands.add_parser("stats", help="list each series' compressed size and bits per sample as CSV")
@@ -150,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
             writer.writerow(("series", "samples_in", "samples_out", "bytes_after"))
             writer.writerow((merged.series, merged.samples_in, merged.samples_out, merged.bytes_after))
         elif args.command == "rollup":
-            rolled = snapshot.rollup(args.snapshot, args.destination, step=args.step, how=args.agg)
+            rolled = snapshot.rollup(args.snapshot, args.destination, step=args.step, how=args.agg, align=args.align)
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "samples_before", "samples_after", "bytes_before", "bytes_after"))
             writer.writerow(

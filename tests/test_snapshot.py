@@ -536,3 +536,36 @@ def test_merging_refuses_mismatched_chunk_settings_and_its_own_sources(tmp_path)
         snapshot.merge([coarse, fine], tmp_path / "both.sqlite")
     with pytest.raises(ValueError, match="cannot overwrite one of its sources"):
         snapshot.merge([coarse], coarse)
+
+
+def test_epoch_aligned_buckets_line_up_across_windows_that_start_differently(tmp_path):
+    """A month rolled up today and the same month rewritten tomorrow must agree on their buckets, or the two files
+    cannot be compared row by row. Start-aligned buckets move with the first sample; epoch-aligned ones do not."""
+    late = tmp_path / "late.sqlite"
+    full = tmp_path / "full.sqlite"
+    for path, first in ((late, 103), (full, 100)):
+        store = Store(chunk_samples=4)
+        for timestamp in range(first, 113):
+            store.append("cpu", timestamp, float(timestamp))
+        snapshot.save(store, path)
+
+    snapshot.rollup(late, tmp_path / "late-start.sqlite", step=10)
+    snapshot.rollup(full, tmp_path / "full-start.sqlite", step=10)
+    late_start = [timestamp for timestamp, _ in snapshot.query(tmp_path / "late-start.sqlite", "cpu", 0, 999)]
+    full_start = [timestamp for timestamp, _ in snapshot.query(tmp_path / "full-start.sqlite", "cpu", 0, 999)]
+    # start-aligned buckets begin at each snapshot's own first sample, so the same series rolls up onto two grids
+    assert late_start == [103] and full_start == [100, 110]
+
+    snapshot.rollup(late, tmp_path / "late-epoch.sqlite", step=10, align="epoch")
+    snapshot.rollup(full, tmp_path / "full-epoch.sqlite", step=10, align="epoch")
+    late_epoch = snapshot.query(tmp_path / "late-epoch.sqlite", "cpu", 0, 999)
+    full_epoch = snapshot.query(tmp_path / "full-epoch.sqlite", "cpu", 0, 999)
+    assert [timestamp for timestamp, _ in late_epoch] == [timestamp for timestamp, _ in full_epoch] == [100, 110]
+    # the first bucket holds different samples in the two snapshots, so only the bucket both cover has an equal value
+    assert late_epoch[1] == full_epoch[1] == (110, 111.0)
+
+
+def test_an_unknown_alignment_is_refused(tmp_path):
+    path = _grid(tmp_path / "metrics.sqlite", samples=8, chunk_samples=4)
+    with pytest.raises(ValueError, match="unknown alignment"):
+        snapshot.rollup(path, tmp_path / "out.sqlite", step=4, align="month")
