@@ -580,3 +580,11 @@ def test_asking_for_no_newest_samples_returns_none_instead_of_refusing(tmp_path)
     assert snapshot.last_samples(path, "cpu", 0) == []
     with pytest.raises(ValueError, match="count cannot be negative"):
         snapshot.last_samples(path, "cpu", -1)
+
+
+def test_merging_the_same_snapshot_twice_is_refused_by_name(tmp_path):
+    """Two copies of one file is a command mistake, not an ambiguity about a value, and the message should say so."""
+    source = _grid(tmp_path / "metrics.sqlite", samples=8, chunk_samples=4)
+    with pytest.raises(ValueError, match="the same snapshot twice"):
+        snapshot.merge([source, source], tmp_path / "both.sqlite")
+    assert not (tmp_path / "both.sqlite").exists()
