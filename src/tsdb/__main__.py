@@ -12,11 +12,15 @@ from tsdb import snapshot
 from tsdb.store import Store
 
 
-def _read_csv(source: Path, stored: dict[str, int] | None = None) -> list[tuple[str, int, float]]:
+def _read_csv(
+    source: Path, stored: dict[str, int] | None = None, *, sort: bool = False
+) -> list[tuple[str, int, float]]:
     """Every row of the CSV, validated; nothing is written until all of it has been read.
 
     ``stored`` maps a series to its newest stored timestamp, so a batch that goes backwards is refused with the line
-    that did it, before anything touches the snapshot.
+    that did it, before anything touches the snapshot. ``sort`` accepts a batch written in completion order: it is
+    ordered by series and timestamp instead of being refused, and a timestamp that appears twice in it is still an
+    error, because two values for one timestamp cannot both be stored.
     """
     rows: list[tuple[str, int, float]] = []
     newest: dict[str, int] = dict(stored or {})
@@ -30,12 +34,21 @@ def _read_csv(source: Path, stored: dict[str, int] | None = None) -> list[tuple[
                     raise ValueError("expected a non-empty series, a timestamp and a value")
                 series, timestamp, value = row[0], int(row[1]), float(row[2])
                 previous = newest.get(series)
-                if previous is not None and timestamp <= previous:
-                    raise ValueError(f"{series}: samples must be strictly increasing ({timestamp} after {previous})")
-                newest[series] = timestamp
+                if sort:
+                    if previous is not None and timestamp == previous:
+                        raise ValueError(f"{series}: timestamp {timestamp} appears twice in this batch")
+                    newest[series] = max(timestamp, previous) if previous is not None else timestamp
+                else:
+                    if previous is not None and timestamp <= previous:
+                        raise ValueError(
+                            f"{series}: samples must be strictly increasing ({timestamp} after {previous})"
+                        )
+                    newest[series] = timestamp
                 rows.append((series, timestamp, value))
         except (ValueError, csv.Error) as error:
             raise ValueError(f"{source}: line {max(1, reader.line_num)}: {error}") from error
+    if sort:
+        rows.sort(key=lambda row: (row[0], row[1]))
     return rows
 
 
@@ -70,6 +83,11 @@ def main(argv: list[str] | None = None) -> int:
     append = commands.add_parser("append", help="add a CSV batch to an existing snapshot")
     append.add_argument("source", type=Path, help="UTF-8 CSV with series,timestamp,value columns")
     append.add_argument("snapshot", type=Path)
+    append.add_argument(
+        "--sort",
+        action="store_true",
+        help="order the batch by series and timestamp instead of refusing a file that is not in order",
+    )
     compacter = commands.add_parser("compact", help="re-encode a snapshot, merging chunks up to a chunk size")
     compacter.add_argument("snapshot", type=Path)
     compacter.add_argument("--chunk-samples", type=int, help="chunk size to re-encode with (default: the stored one)")
@@ -119,7 +137,10 @@ def main(argv: list[str] | None = None) -> int:
             store = Store(chunk_samples=args.chunk_samples, max_span=args.max_span)
             _import_csv(args.source, args.snapshot, store=store)
         elif args.command == "append":
-            snapshot.append_rows(args.snapshot, _read_csv(args.source, snapshot.last_timestamps(args.snapshot)))
+            snapshot.append_rows(
+                args.snapshot,
+                _read_csv(args.source, snapshot.last_timestamps(args.snapshot), sort=args.sort),
+            )
         elif args.command == "compact":
             result = snapshot.compact(args.snapshot, chunk_samples=args.chunk_samples)
             writer = csv.writer(sys.stdout, lineterminator="\n")

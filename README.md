@@ -240,7 +240,8 @@ tsdb-lite query metrics.sqlite cpu 1700000000 1700000000
 The input columns are `series,timestamp,value` in that order. Timestamps must increase within each series, but series
 can be interleaved. `import` replaces the destination snapshot only after the entire CSV has been read and validated.
 To add another batch, run `tsdb-lite append more.csv metrics.sqlite`. `append` requires an existing snapshot,
-keeps its chunk settings, and refuses timestamps at or before the last stored sample for that series. It writes only the
+keeps its chunk settings, and refuses timestamps at or before the last stored sample for that series; `--sort` orders a
+batch that was written in completion order instead of refusing it, and still refuses a timestamp that appears twice. It writes only the
 chunks the batch needs, in one transaction, so an invalid batch leaves the previous snapshot unchanged and a large file
 is not rewritten; use a single writer.
 `query` reads only matching chunk payloads from the snapshot and prints `timestamp,value` CSV to stdout, with a header
