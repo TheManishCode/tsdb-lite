@@ -658,8 +658,15 @@ def last_samples(path: Path, series: str, count: int) -> list[tuple[int, float]]
     every chunk in that window to throw all but the last sample away. This walks the chunk metadata from the newest end
     until it has enough samples, then decodes just those chunks.
     """
-    if count < 1:
-        raise ValueError("count must be at least one")
+    if count < 0:
+        raise ValueError("count cannot be negative")
+    if count == 0:
+        # "the newest zero samples" is an empty answer rather than a mistake - `tail -n 0` prints nothing - but an
+        # unknown series is still an unknown series, so the name is checked before returning nothing.
+        with _open_snapshot(path) as db:
+            if db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
+                raise KeyError(series)
+        return []
     with _open_snapshot(path) as db:
         wanted: list[tuple[object, object, object, object]] = []
         held = 0

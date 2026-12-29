@@ -356,15 +356,18 @@ def test_asking_for_more_than_a_series_holds_returns_all_of_it(tmp_path):
     assert snapshot.last_samples(path, "cpu", 100) == [(timestamp, float(timestamp)) for timestamp in range(6)]
 
 
-def test_the_newest_samples_refuse_a_bad_count_and_an_unknown_series(tmp_path):
+def test_the_newest_samples_refuse_a_negative_count_and_an_unknown_series(tmp_path):
     path = tmp_path / "snapshot.sqlite"
     store = Store(chunk_samples=4)
     store.append("cpu", 1, 1.0)
     snapshot.save(store, path)
-    with pytest.raises(ValueError, match="count must be at least one"):
-        snapshot.last_samples(path, "cpu", 0)
+    with pytest.raises(ValueError, match="count cannot be negative"):
+        snapshot.last_samples(path, "cpu", -1)
+    assert snapshot.last_samples(path, "cpu", 0) == []
     with pytest.raises(KeyError):
         snapshot.last_samples(path, "missing", 1)
+    with pytest.raises(KeyError):
+        snapshot.last_samples(path, "missing", 0)
 
 
 def test_compression_reports_the_codecs_own_bits_per_sample(tmp_path):
