@@ -240,3 +240,21 @@ def test_tail_with_a_count_of_zero_prints_only_the_header(tmp_path, capsys):
 
     assert main(["tail", str(target), "cpu", "-n", "0"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value"]
+
+
+def test_append_can_sort_a_batch_that_arrived_out_of_order(tmp_path, capsys):
+    """A collector that writes its rows as they finish produces a file in completion order, not timestamp order; that
+    batch is still a batch, and asking to sort it is cheaper than sorting the file by hand."""
+    first = tmp_path / "first.csv"
+    first.write_text("series,timestamp,value\ncpu,1,1.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(first), str(target)]) == 0
+
+    late = tmp_path / "late.csv"
+    late.write_text("series,timestamp,value\ncpu,5,5.0\ncpu,3,3.0\ncpu,4,4.0\n", encoding="utf-8")
+    assert main(["append", str(late), str(target)]) == 2
+    assert "strictly increasing" in capsys.readouterr().err
+
+    assert main(["append", str(late), str(target), "--sort"]) == 0
+    assert main(["query", str(target), "cpu", "0", "9"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "1,1.0", "3,3.0", "4,4.0", "5,5.0"]
