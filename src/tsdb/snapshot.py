@@ -15,9 +15,11 @@ from tsdb.store import Chunk, Store
 
 __all__ = [
     "Compaction",
+    "Expired",
     "SeriesStats",
     "Verification",
     "compact",
+    "expire",
     "inventory",
     "iter_query",
     "load",
@@ -389,6 +391,83 @@ def drop_series(path: Path, series: str) -> int:
         if db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
             raise KeyError(series)
         return db.execute("DELETE FROM chunks WHERE series = ?", (series,)).rowcount
+
+
+@dataclass(frozen=True)
+class Expired:
+    """What a retention pass did: whole chunks dropped undecoded, and the chunk that had to be re-encoded."""
+
+    series: int
+    chunks_removed: int
+    chunks_rewritten: int
+    chunks_decoded: int
+    samples_removed: int
+
+
+def expire(path: Path, before: int, *, series: str | None = None) -> Expired:
+    """Drop every sample older than ``before`` in one transaction, decoding only the chunk that straddles it.
+
+    A cutoff rarely lands on a chunk boundary, so a retention pass that filtered every decoded chunk would pay for the
+    whole file. A chunk whose last sample is older than the cutoff holds nothing that survives, so it leaves the index
+    with its payload unread; only the one chunk that straddles the cutoff is decoded, and it is re-encoded from the
+    samples that stay. ``before`` is exclusive: a sample stamped exactly ``before`` is kept.
+    """
+    chunk_samples, max_span = _settings(path)
+    touched = removed = rewritten = decoded = samples_removed = 0
+    with closing(sqlite3.connect(path)) as db, db:
+        if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
+            raise ValueError("not a tsdb-lite snapshot")
+        names: list[str]
+        if series is None:
+            names = [row[0] for row in db.execute("SELECT DISTINCT series FROM chunks ORDER BY series")]
+        elif db.execute("SELECT 1 FROM chunks WHERE series = ? LIMIT 1", (series,)).fetchone() is None:
+            raise KeyError(series)
+        else:
+            names = [series]
+        for name in names:
+            count, samples = db.execute(
+                "SELECT count(*), coalesce(sum(samples), 0) FROM chunks WHERE series = ? AND end < ?",
+                (name, before),
+            ).fetchone()
+            straddling = db.execute(
+                "SELECT start, end, samples, payload FROM chunks WHERE series = ? AND start < ? AND end >= ?",
+                (name, before, before),
+            ).fetchone()
+            if not count and straddling is None:
+                continue
+            db.execute("DELETE FROM chunks WHERE series = ? AND end < ?", (name, before))
+            touched += 1
+            removed += count
+            samples_removed += samples
+            if straddling is None:
+                continue
+            boundary = _chunk(*straddling)
+            timestamps, values = decode_series(boundary.payload)
+            if len(timestamps) != boundary.samples:
+                raise ValueError("decoded chunk does not match snapshot metadata")
+            db.execute("DELETE FROM chunks WHERE series = ? AND start = ?", (name, boundary.start))
+            store = Store(chunk_samples=chunk_samples, max_span=max_span)
+            kept = [
+                (timestamp, value) for timestamp, value in zip(timestamps, values, strict=True) if timestamp >= before
+            ]
+            for timestamp, value in kept:
+                store.append(name, timestamp, value)
+            store.flush()
+            chunks = store._series.get(name, [])
+            db.executemany(
+                "INSERT INTO chunks VALUES (?, ?, ?, ?, ?)",
+                ((name, chunk.start, chunk.end, chunk.samples, chunk.payload) for chunk in chunks),
+            )
+            rewritten += len(chunks)
+            decoded += 1
+            samples_removed += boundary.samples - len(kept)
+    return Expired(
+        series=touched,
+        chunks_removed=removed,
+        chunks_rewritten=rewritten,
+        chunks_decoded=decoded,
+        samples_removed=samples_removed,
+    )
 
 
 AGGREGATIONS = ("mean", "min", "max", "last", "count")

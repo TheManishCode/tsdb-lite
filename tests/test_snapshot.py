@@ -389,3 +389,68 @@ def test_compression_of_an_empty_snapshot_is_no_rows(tmp_path):
     path = tmp_path / "snapshot.sqlite"
     snapshot.save(Store(chunk_samples=4), path)
     assert snapshot.compression(path) == []
+
+
+def _grid(path, samples=16, chunk_samples=4, series="cpu"):
+    store = Store(chunk_samples=chunk_samples)
+    for timestamp in range(samples):
+        store.append(series, timestamp, float(timestamp))
+    snapshot.save(store, path)
+    return path
+
+
+def test_a_retention_pass_drops_whole_chunks_without_decoding_them(tmp_path):
+    path = _grid(tmp_path / "metrics.sqlite")
+    assert snapshot.load(path).chunks("cpu") == 4
+
+    expired = snapshot.expire(path, 8)
+
+    assert (expired.series, expired.chunks_removed, expired.chunks_rewritten) == (1, 2, 0)
+    assert (expired.chunks_decoded, expired.samples_removed) == (0, 8)
+    assert snapshot.query(path, "cpu", 0, 15) == [(timestamp, float(timestamp)) for timestamp in range(8, 16)]
+    assert snapshot.verify(path).problems == ()
+
+
+def test_a_cutoff_inside_a_chunk_re_encodes_only_that_chunk(tmp_path):
+    path = _grid(tmp_path / "metrics.sqlite")
+
+    expired = snapshot.expire(path, 6)
+
+    assert (expired.chunks_removed, expired.chunks_decoded, expired.chunks_rewritten) == (1, 1, 1)
+    assert expired.samples_removed == 6
+    assert snapshot.query(path, "cpu", 0, 15) == [(timestamp, float(timestamp)) for timestamp in range(6, 16)]
+    assert snapshot.inventory(path)[0].chunks == 3
+    assert snapshot.verify(path).problems == ()
+
+
+def test_the_cutoff_timestamp_itself_is_kept(tmp_path):
+    path = _grid(tmp_path / "metrics.sqlite")
+    snapshot.expire(path, 12)
+    assert snapshot.query(path, "cpu", 0, 15)[0] == (12, 12.0)
+    assert snapshot.last_samples(path, "cpu", 1) == [(15, 15.0)]
+
+
+def test_expiring_everything_leaves_no_chunks_and_a_clean_verify(tmp_path):
+    path = _grid(tmp_path / "metrics.sqlite")
+    expired = snapshot.expire(path, 100)
+    assert (expired.chunks_removed, expired.samples_removed) == (4, 16)
+    with pytest.raises(KeyError):
+        snapshot.query(path, "cpu", 0, 15)
+    assert snapshot.verify(path) == snapshot.Verification(series=0, chunks=0, samples=0, problems=())
+
+
+def test_retention_can_name_one_series_and_refuses_an_unknown_one(tmp_path):
+    path = tmp_path / "metrics.sqlite"
+    store = Store(chunk_samples=2)
+    for timestamp in range(4):
+        store.append("cpu", timestamp, 1.0)
+        store.append("mem", timestamp, 2.0)
+    snapshot.save(store, path)
+
+    with pytest.raises(KeyError):
+        snapshot.expire(path, 2, series="disk")
+
+    expired = snapshot.expire(path, 2, series="cpu")
+    assert (expired.series, expired.chunks_removed) == (1, 1)
+    assert snapshot.query(path, "mem", 0, 3) == [(timestamp, 2.0) for timestamp in range(4)]
+    assert snapshot.query(path, "cpu", 0, 3) == [(2, 1.0), (3, 1.0)]

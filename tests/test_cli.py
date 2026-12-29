@@ -165,3 +165,22 @@ def test_stats_prints_bits_per_sample_for_each_series(tmp_path, capsys):
     fields = lines[1].split(",")
     assert fields[:3] == ["flat", "8", "2"]
     assert float(fields[4]) > 0
+
+
+def test_expire_reports_what_it_dropped_and_the_snapshot_shrinks(tmp_path, capsys):
+    incoming = tmp_path / "metrics.csv"
+    rows = "".join(f"cpu,{timestamp},{timestamp}.0\n" for timestamp in range(16))
+    incoming.write_text("series,timestamp,value\n" + rows, encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target), "--chunk-samples", "4"]) == 0
+    capsys.readouterr()
+
+    assert main(["expire", str(target), "6"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "series,chunks_removed,chunks_rewritten,chunks_decoded,samples_removed",
+        "1,1,1,1,6",
+    ]
+    assert main(["query", str(target), "cpu", "0", "15"]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == "6,6.0"
+    assert main(["expire", str(target), "6", "--series", "disk"]) == 2
+    assert "unknown series" in capsys.readouterr().err

@@ -80,6 +80,10 @@ def main(argv: list[str] | None = None) -> int:
     dropper = commands.add_parser("drop", help="remove one series and its chunks from a snapshot")
     dropper.add_argument("snapshot", type=Path)
     dropper.add_argument("series")
+    expirer = commands.add_parser("expire", help="remove samples older than a cutoff from a snapshot")
+    expirer.add_argument("snapshot", type=Path)
+    expirer.add_argument("before", type=int, help="drop samples stamped strictly before this timestamp")
+    expirer.add_argument("--series", help="only this series (default: every series)")
     verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
     verifier.add_argument("snapshot", type=Path)
     stats = commands.add_parser("stats", help="list each series' compressed size and bits per sample as CSV")
@@ -132,6 +136,22 @@ def main(argv: list[str] | None = None) -> int:
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "chunks_removed"))
             writer.writerow((args.series, removed))
+        elif args.command == "expire":
+            try:
+                expired = snapshot.expire(args.snapshot, args.before, series=args.series)
+            except KeyError as error:
+                raise ValueError(f"unknown series: {args.series!r}") from error
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "chunks_removed", "chunks_rewritten", "chunks_decoded", "samples_removed"))
+            writer.writerow(
+                (
+                    expired.series,
+                    expired.chunks_removed,
+                    expired.chunks_rewritten,
+                    expired.chunks_decoded,
+                    expired.samples_removed,
+                )
+            )
         elif args.command == "verify":
             report = snapshot.verify(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")

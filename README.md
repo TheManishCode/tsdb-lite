@@ -160,6 +160,25 @@ The point is the peak, not the clock: the two times are within noise of each oth
 speedup claim. A test asserts the streamed peak stays under a quarter of the collected one on the same fixture, and
 another counts decodes to show that opening a stream reads no payload and the first row costs one chunk.
 
+### Retiring old samples
+
+`drop` removes a series that is no longer collected. The other half of retention is time: keep the last thirty days and
+throw the rest away. A cutoff almost never lands on a chunk boundary, so the obvious implementation decodes every chunk,
+filters it and writes the survivors back, which costs the whole file to delete most of it. `expire` reads the chunk index
+instead: a chunk whose last sample is older than the cutoff holds nothing that survives, so it leaves the index with its
+payload unread, and only the one chunk that straddles the cutoff is decoded and re-encoded.
+
+Measured on the 200,000-sample fixture (1,563 chunks) with a cutoff 90% of the way in:
+
+| retention pass | wall clock | peak traced memory | chunks decoded |
+| --- | --- | --- | --- |
+| read the whole window, filter, write back | 1,248 ms | 2.24 MiB | 1,563 |
+| `expire(path, 180_000)` | 107 ms | 0.02 MiB | 1 |
+
+Both keep the same 20,000 samples, and `verify` reports no problems afterwards. The pass dropped 1,406 chunks without
+decoding them, decoded one and rewrote it as one. The cutoff timestamp itself is kept: `expire` removes samples stamped
+strictly before it: a cutoff that lands on a sample keeps it, and one that falls between two samples keeps the later.
+
 ## Saving a snapshot
 
 Install the command, then import a CSV file and query an inclusive time window:
@@ -191,7 +210,9 @@ query only opens the chunks its window touches and damage elsewhere stays hidden
 rather than the file's size divided by the samples.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
 so it decodes the chunks that hold them and nothing else.
-`drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
+`expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
+prints how many chunks it dropped without decoding, how many it decoded and rewrote, and how many samples went; `--series`
+restricts it to one series. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
 series that is no longer collected; an unknown name is refused rather than silently doing nothing.
 Diagnostics go to stderr.
 
