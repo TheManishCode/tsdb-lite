@@ -569,3 +569,11 @@ def test_an_unknown_alignment_is_refused(tmp_path):
     path = _grid(tmp_path / "metrics.sqlite", samples=8, chunk_samples=4)
     with pytest.raises(ValueError, match="unknown alignment"):
         snapshot.rollup(path, tmp_path / "out.sqlite", step=4, align="month")
+
+
+def test_asking_for_no_newest_samples_returns_none_instead_of_refusing(tmp_path):
+    """`tail -n 0` means "print nothing", as it does everywhere else; a count of zero is a request, not an error."""
+    path = _grid(tmp_path / "metrics.sqlite", samples=8, chunk_samples=4)
+    assert snapshot.last_samples(path, "cpu", 0) == []
+    with pytest.raises(ValueError, match="count cannot be negative"):
+        snapshot.last_samples(path, "cpu", -1)

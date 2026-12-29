@@ -229,3 +229,14 @@ def test_rollup_can_put_its_buckets_on_epoch_multiples(tmp_path, capsys):
     capsys.readouterr()
     assert main(["query", str(tmp_path / "epoch.sqlite"), "cpu", "0", "999"]) == 0
     assert [line.split(",")[0] for line in capsys.readouterr().out.splitlines()[1:]] == ["100", "110"]
+
+
+def test_tail_with_a_count_of_zero_prints_only_the_header(tmp_path, capsys):
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target)]) == 0
+    capsys.readouterr()
+
+    assert main(["tail", str(target), "cpu", "-n", "0"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value"]
