@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from tsdb.store import Chunk, Store
 __all__ = [
     "Compaction",
     "Expired",
+    "Merged",
     "Rollup",
     "SeriesStats",
     "Verification",
@@ -24,6 +26,7 @@ __all__ = [
     "inventory",
     "iter_query",
     "load",
+    "merge",
     "query",
     "rollup",
     "save",
@@ -514,6 +517,69 @@ def iter_aggregate(
         last = value
     if bucket is not None:
         yield bucket, _summarize(how, total, count, extreme, last)
+
+
+@dataclass(frozen=True)
+class Merged:
+    """What combining snapshots produced, next to the totals that went in."""
+
+    series: int
+    samples_in: int
+    samples_out: int
+    bytes_after: int
+
+
+def merge(sources: list[Path], destination: Path) -> Merged:
+    """Combine snapshots into one, keeping every sample and refusing an ambiguous duplicate.
+
+    Sharded collection writes each writer's own snapshot, and answering a question about the whole set then means
+    opening all of them. Merging re-encodes each series once, in timestamp order, streaming the sources chunk by chunk
+    instead of holding them. Two snapshots that both hold a timestamp for a series cannot be merged honestly - there is
+    no way to say which value is the one that was measured - so the duplicate is refused rather than resolved, and the
+    destination is never written.
+    """
+    if not sources:
+        raise ValueError("merging needs at least one snapshot")
+    settings = {_settings(source) for source in sources}
+    if len(settings) != 1:
+        raise ValueError("snapshots with different chunk settings cannot be merged; compact them to one setting first")
+    chunk_samples, max_span = settings.pop()
+    for source in sources:
+        try:
+            if destination.samefile(source):
+                raise ValueError("a merge cannot overwrite one of its sources")
+        except FileNotFoundError:
+            pass  # The destination does not have to exist yet.
+    inventories = [inventory(source) for source in sources]
+    bounds: dict[str, tuple[int, int]] = {}
+    for summary in (row for rows in inventories for row in rows):
+        first, last = bounds.get(summary.series, (summary.first_timestamp, summary.last_timestamp))
+        bounds[summary.series] = (min(first, summary.first_timestamp), max(last, summary.last_timestamp))
+    store = Store(chunk_samples=chunk_samples, max_span=max_span)
+    samples_in = 0
+    for rows in inventories:
+        samples_in += sum(row.samples for row in rows)
+    for series, (first, last) in sorted(bounds.items()):
+        streams = [
+            iter_query(source, series, first, last)
+            for source, rows in zip(sources, inventories, strict=True)
+            if any(row.series == series for row in rows)
+        ]
+        previous: int | None = None
+        for timestamp, value in heapq.merge(*streams):
+            if previous is not None and timestamp == previous:
+                raise ValueError(
+                    f"{series}: timestamp {timestamp} is in more than one snapshot, so its value is ambiguous"
+                )
+            store.append(series, timestamp, value)
+            previous = timestamp
+    save(store, destination)
+    return Merged(
+        series=len(bounds),
+        samples_in=samples_in,
+        samples_out=sum(row.samples for row in inventory(destination)),
+        bytes_after=destination.stat().st_size,
+    )
 
 
 @dataclass(frozen=True)

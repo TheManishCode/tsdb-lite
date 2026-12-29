@@ -200,3 +200,18 @@ def test_rollup_reports_both_sides_and_the_copy_answers_the_same_window(tmp_path
     assert counts.startswith("1,12,3,")
     assert main(["query", str(tmp_path / "hourly.sqlite"), "cpu", "0", "11"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "0,3.0", "4,7.0", "8,11.0"]
+
+
+def test_merge_combines_two_snapshots_from_the_command_line(tmp_path, capsys):
+    for name, rows in (("a", "cpu,0,0.0\ncpu,2,2.0\n"), ("b", "cpu,1,1.0\ncpu,3,3.0\n")):
+        incoming = tmp_path / f"{name}.csv"
+        incoming.write_text("series,timestamp,value\n" + rows, encoding="utf-8")
+        assert main(["import", str(incoming), str(tmp_path / f"{name}.sqlite"), "--chunk-samples", "2"]) == 0
+    capsys.readouterr()
+
+    assert main(["merge", str(tmp_path / "both.sqlite"), str(tmp_path / "a.sqlite"), str(tmp_path / "b.sqlite")]) == 0
+    header, counts = capsys.readouterr().out.splitlines()
+    assert header == "series,samples_in,samples_out,bytes_after"
+    assert counts.split(",")[:3] == ["1", "4", "4"]
+    assert main(["query", str(tmp_path / "both.sqlite"), "cpu", "0", "3"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "0,0.0", "1,1.0", "2,2.0", "3,3.0"]

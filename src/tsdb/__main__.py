@@ -84,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
     expirer.add_argument("snapshot", type=Path)
     expirer.add_argument("before", type=int, help="drop samples stamped strictly before this timestamp")
     expirer.add_argument("--series", help="only this series (default: every series)")
+    merger = commands.add_parser("merge", help="combine snapshots into one, in timestamp order")
+    merger.add_argument("destination", type=Path)
+    merger.add_argument("sources", type=Path, nargs="+", help="snapshots to combine, in any order")
     roller = commands.add_parser("rollup", help="write a snapshot of each series summarized into buckets")
     roller.add_argument("snapshot", type=Path)
     roller.add_argument("destination", type=Path)
@@ -141,6 +144,11 @@ def main(argv: list[str] | None = None) -> int:
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "chunks_removed"))
             writer.writerow((args.series, removed))
+        elif args.command == "merge":
+            merged = snapshot.merge(args.sources, args.destination)
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("series", "samples_in", "samples_out", "bytes_after"))
+            writer.writerow((merged.series, merged.samples_in, merged.samples_out, merged.bytes_after))
         elif args.command == "rollup":
             rolled = snapshot.rollup(args.snapshot, args.destination, step=args.step, how=args.agg)
             writer = csv.writer(sys.stdout, lineterminator="\n")

@@ -485,3 +485,54 @@ def test_a_rollup_keeps_every_series_and_refuses_to_overwrite_its_source(tmp_pat
         snapshot.rollup(path, path, step=3)
     with pytest.raises(ValueError, match="unknown aggregation"):
         snapshot.rollup(path, tmp_path / "bad.sqlite", step=3, how="median")
+
+
+def test_two_shards_merge_into_one_series_in_timestamp_order(tmp_path):
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    left = Store(chunk_samples=2)
+    for timestamp in range(0, 6, 2):
+        left.append("cpu", timestamp, float(timestamp))
+    left.append("mem", 1, 9.0)
+    snapshot.save(left, first)
+    right = Store(chunk_samples=2)
+    for timestamp in range(1, 6, 2):
+        right.append("cpu", timestamp, float(timestamp))
+    snapshot.save(right, second)
+
+    merged = snapshot.merge([first, second], tmp_path / "both.sqlite")
+
+    assert (merged.series, merged.samples_in, merged.samples_out) == (2, 7, 7)
+    assert snapshot.query(tmp_path / "both.sqlite", "cpu", 0, 5) == [
+        (timestamp, float(timestamp)) for timestamp in range(6)
+    ]
+    assert snapshot.query(tmp_path / "both.sqlite", "mem", 0, 5) == [(1, 9.0)]
+    assert snapshot.verify(tmp_path / "both.sqlite").problems == ()
+
+
+def test_a_timestamp_in_two_snapshots_is_refused_and_nothing_is_written(tmp_path):
+    first = tmp_path / "first.sqlite"
+    second = tmp_path / "second.sqlite"
+    for path, value in ((first, 1.0), (second, 2.0)):
+        store = Store(chunk_samples=2)
+        store.append("cpu", 4, value)
+        snapshot.save(store, path)
+
+    destination = tmp_path / "both.sqlite"
+    with pytest.raises(ValueError, match="timestamp 4 is in more than one snapshot"):
+        snapshot.merge([first, second], destination)
+    assert not destination.exists()
+
+
+def test_merging_refuses_mismatched_chunk_settings_and_its_own_sources(tmp_path):
+    coarse = tmp_path / "coarse.sqlite"
+    fine = tmp_path / "fine.sqlite"
+    for path, size in ((coarse, 4), (fine, 8)):
+        store = Store(chunk_samples=size)
+        store.append("cpu", 1, 1.0)
+        snapshot.save(store, path)
+
+    with pytest.raises(ValueError, match="different chunk settings"):
+        snapshot.merge([coarse, fine], tmp_path / "both.sqlite")
+    with pytest.raises(ValueError, match="cannot overwrite one of its sources"):
+        snapshot.merge([coarse], coarse)

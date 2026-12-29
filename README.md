@@ -178,6 +178,27 @@ The point is the peak, not the clock: the two times are within noise of each oth
 speedup claim. A test asserts the streamed peak stays under a quarter of the collected one on the same fixture, and
 another counts decodes to show that opening a stream reads no payload and the first row costs one chunk.
 
+### Combining shards
+
+Collectors write their own snapshot, and the question a capacity plan asks is about all of them at once. The obvious
+merge - load the first, append the second - does not work when the two interleave: `append` refuses a timestamp older
+than the last one it stored, which is the invariant that keeps chunks ordered. So the samples have to be put in order
+first, and holding every sample to sort it is what a merge should not do. `merge` streams each series from every source
+through a k-way merge instead, so memory stays at one chunk per source.
+
+Measured on two shards of 100,000 samples each whose timestamps interleave:
+
+| merge | wall clock | peak traced memory | result bytes |
+| --- | --- | --- | --- |
+| collect every row, sort, append, save | 2,399 ms | 22.92 MiB | 270,336 |
+| `merge([first, second], out)` | 2,348 ms | 0.61 MiB | 270,336 |
+
+The clock is the same because the same samples are re-encoded; the peak is what the streaming buys, and it does not grow
+with the file. The merged snapshot is smaller than the two shards together (196,608 bytes each) because interleaved
+samples sit closer together, so their deltas are smaller. A timestamp held by two sources for the same series is refused
+rather than resolved: there is no way to say which value was measured, and the destination is never written. Sources
+with different chunk settings are refused too, because the result would have to pick one silently.
+
 ### Retiring old samples
 
 `drop` removes a series that is no longer collected. The other half of retention is time: keep the last thirty days and
@@ -228,6 +249,8 @@ query only opens the chunks its window touches and damage elsewhere stays hidden
 rather than the file's size divided by the samples.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
 so it decodes the chunks that hold them and nothing else.
+`merge both.sqlite jan.sqlite feb.sqlite` combines snapshots into one in timestamp order, streaming each series rather
+than holding the samples, and reports the series count with the sample totals that went in and came out.
 `rollup metrics.sqlite hourly.sqlite --step 3600 --agg mean` writes a second snapshot holding each series summarized
 into buckets of that width, and reports the sample and byte counts on both sides; it refuses to overwrite its source.
 `expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
