@@ -295,3 +295,21 @@ def test_settings_prints_the_chunk_size_and_span_the_snapshot_was_written_with(t
     assert capsys.readouterr().out.splitlines() == ["chunk_samples,max_span", "64,"]
     assert main(["settings", str(spanned)]) == 0
     assert capsys.readouterr().out.splitlines() == ["chunk_samples,max_span", "64,600"]
+
+
+def test_stats_can_add_a_total_row_for_the_whole_snapshot(tmp_path, capsys):
+    """Each series' bits per sample is the codec's number; the question a capacity plan asks is about the file."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\nmem,1,2.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target)]) == 0
+    capsys.readouterr()
+
+    assert main(["stats", str(target), "--total"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "series,samples,chunks,payload_bytes,bits_per_sample"
+    total = lines[-1].split(",")
+    assert total[0] == "total"
+    per_series = [line.split(",") for line in lines[1:-1]]
+    assert int(total[1]) == sum(int(row[1]) for row in per_series)
+    assert int(total[3]) == sum(int(row[3]) for row in per_series)
