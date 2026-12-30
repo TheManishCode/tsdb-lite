@@ -127,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     settings.add_argument("snapshot", type=Path)
     stats = commands.add_parser("stats", help="list each series' compressed size and bits per sample as CSV")
     stats.add_argument("snapshot", type=Path)
+    stats.add_argument("--total", action="store_true", help="add a final row totalling every series")
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
     series.add_argument("snapshot", type=Path)
     query = commands.add_parser("query", help="write the selected series and time window to stdout as CSV")
@@ -229,10 +230,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "stats":
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "samples", "chunks", "payload_bytes", "bits_per_sample"))
+            measured = snapshot.compression(args.snapshot)
             writer.writerows(
                 (row.series, row.samples, row.chunks, row.payload_bytes, f"{row.bits_per_sample:.2f}")
-                for row in snapshot.compression(args.snapshot)
+                for row in measured
             )
+            if args.total:
+                samples = sum(row.samples for row in measured)
+                payload = sum(row.payload_bytes for row in measured)
+                bits = f"{payload * 8 / samples:.2f}" if samples else "0.00"
+                writer.writerow(("total", samples, sum(row.chunks for row in measured), payload, bits))
         elif args.command == "series":
             summaries = snapshot.inventory(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")

@@ -256,7 +256,8 @@ query only opens the chunks its window touches and damage elsewhere stays hidden
 `settings metrics.sqlite` prints the chunk size and span the snapshot was written with, which is what `compact`
 re-encodes to.
 `stats metrics.sqlite` prints each series' compressed payload bytes and bits per sample, which is the codec's own number
-rather than the file's size divided by the samples.
+rather than the file's size divided by the samples; `--total` adds a final row for the whole snapshot, which is the number
+a capacity plan asks for.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
 so it decodes the chunks that hold them and nothing else.
 `merge both.sqlite jan.sqlite feb.sqlite` combines snapshots into one in timestamp order, streaming each series rather
