@@ -313,3 +313,19 @@ def test_stats_can_add_a_total_row_for_the_whole_snapshot(tmp_path, capsys):
     per_series = [line.split(",") for line in lines[1:-1]]
     assert int(total[1]) == sum(int(row[1]) for row in per_series)
     assert int(total[3]) == sum(int(row[3]) for row in per_series)
+
+
+def test_merge_reports_what_the_sources_cost_as_well_as_what_came_out(tmp_path, capsys):
+    """A merge that only reports the output leaves the operator guessing whether combining the shards saved anything."""
+    for name, rows in (("a", "cpu,0,0.0\ncpu,2,2.0\n"), ("b", "cpu,1,1.0\ncpu,3,3.0\n")):
+        incoming = tmp_path / f"{name}.csv"
+        incoming.write_text("series,timestamp,value\n" + rows, encoding="utf-8")
+        assert main(["import", str(incoming), str(tmp_path / f"{name}.sqlite"), "--chunk-samples", "2"]) == 0
+    capsys.readouterr()
+
+    assert main(["merge", str(tmp_path / "both.sqlite"), str(tmp_path / "a.sqlite"), str(tmp_path / "b.sqlite")]) == 0
+    header, counts = capsys.readouterr().out.splitlines()
+    assert header == "series,samples_in,samples_out,bytes_in,bytes_after"
+    fields = counts.split(",")
+    assert int(fields[3]) == sum((tmp_path / f"{name}.sqlite").stat().st_size for name in ("a", "b"))
+    assert int(fields[4]) == (tmp_path / "both.sqlite").stat().st_size
