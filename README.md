@@ -253,6 +253,8 @@ timestamps without decoding samples. `compact` re-encodes a snapshot, merging ne
 `--chunk-samples`, and reports the chunk and byte counts on both sides. `verify` decodes every chunk and checks it
 against the metadata that indexes it, reporting each problem on stderr and exiting `1` when it finds one, because a
 query only opens the chunks its window touches and damage elsewhere stays hidden until someone asks for that window.
+`settings metrics.sqlite` prints the chunk size and span the snapshot was written with, which is what `compact`
+re-encodes to.
 `stats metrics.sqlite` prints each series' compressed payload bytes and bits per sample, which is the codec's own number
 rather than the file's size divided by the samples.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
