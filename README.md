@@ -261,7 +261,8 @@ a capacity plan asks for.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
 so it decodes the chunks that hold them and nothing else.
 `merge both.sqlite jan.sqlite feb.sqlite` combines snapshots into one in timestamp order, streaming each series rather
-than holding the samples, and reports the series count with the sample totals that went in and came out.
+than holding the samples, and reports the series count with the sample totals and the byte counts that went in and came
+out.
 `rollup metrics.sqlite hourly.sqlite --step 3600 --agg mean` writes a second snapshot holding each series summarized
 into buckets of that width, and reports the sample and byte counts on both sides; it refuses to overwrite its source.
 `--align epoch` puts the buckets on multiples of the step instead of at each series' first sample, which is what makes

@@ -537,6 +537,7 @@ class Merged:
     series: int
     samples_in: int
     samples_out: int
+    bytes_in: int
     bytes_after: int
 
 
@@ -592,6 +593,7 @@ def merge(sources: list[Path], destination: Path) -> Merged:
         series=len(bounds),
         samples_in=samples_in,
         samples_out=sum(row.samples for row in inventory(destination)),
+        bytes_in=sum(source.stat().st_size for source in sources),
         bytes_after=destination.stat().st_size,
     )
 

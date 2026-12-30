@@ -182,8 +182,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "merge":
             merged = snapshot.merge(args.sources, args.destination)
             writer = csv.writer(sys.stdout, lineterminator="\n")
-            writer.writerow(("series", "samples_in", "samples_out", "bytes_after"))
-            writer.writerow((merged.series, merged.samples_in, merged.samples_out, merged.bytes_after))
+            writer.writerow(("series", "samples_in", "samples_out", "bytes_in", "bytes_after"))
+            writer.writerow(
+                (
+                    merged.series,
+                    merged.samples_in,
+                    merged.samples_out,
+                    merged.bytes_in,
+                    merged.bytes_after,
+                )
+            )
         elif args.command == "rollup":
             rolled = snapshot.rollup(args.snapshot, args.destination, step=args.step, how=args.agg, align=args.align)
             writer = csv.writer(sys.stdout, lineterminator="\n")

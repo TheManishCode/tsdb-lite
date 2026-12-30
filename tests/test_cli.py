@@ -211,7 +211,7 @@ def test_merge_combines_two_snapshots_from_the_command_line(tmp_path, capsys):
 
     assert main(["merge", str(tmp_path / "both.sqlite"), str(tmp_path / "a.sqlite"), str(tmp_path / "b.sqlite")]) == 0
     header, counts = capsys.readouterr().out.splitlines()
-    assert header == "series,samples_in,samples_out,bytes_after"
+    assert header == "series,samples_in,samples_out,bytes_in,bytes_after"
     assert counts.split(",")[:3] == ["1", "4", "4"]
     assert main(["query", str(tmp_path / "both.sqlite"), "cpu", "0", "3"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "0,0.0", "1,1.0", "2,2.0", "3,3.0"]
