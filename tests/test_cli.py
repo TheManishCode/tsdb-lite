@@ -196,7 +196,7 @@ def test_rollup_reports_both_sides_and_the_copy_answers_the_same_window(tmp_path
 
     assert main(["rollup", str(source), str(tmp_path / "hourly.sqlite"), "--step", "4", "--agg", "max"]) == 0
     header, counts = capsys.readouterr().out.splitlines()
-    assert header == "series,samples_before,samples_after,bytes_before,bytes_after"
+    assert header == "series,samples_before,samples_after,bytes_before,bytes_after,align"
     assert counts.startswith("1,12,3,")
     assert main(["query", str(tmp_path / "hourly.sqlite"), "cpu", "0", "11"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "0,3.0", "4,7.0", "8,11.0"]

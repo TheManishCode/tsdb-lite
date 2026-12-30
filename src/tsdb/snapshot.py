@@ -607,6 +607,7 @@ class Rollup:
     samples_after: int
     bytes_before: int
     bytes_after: int
+    align: str
 
 
 ALIGNMENTS = ("start", "epoch")
@@ -654,6 +655,7 @@ def rollup(path: Path, destination: Path, *, step: int, how: str = "mean", align
         samples_after=sum(row.samples for row in inventory(destination)),
         bytes_before=path.stat().st_size,
         bytes_after=destination.stat().st_size,
+        align=align,
     )
 
 

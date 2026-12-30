@@ -195,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "rollup":
             rolled = snapshot.rollup(args.snapshot, args.destination, step=args.step, how=args.agg, align=args.align)
             writer = csv.writer(sys.stdout, lineterminator="\n")
-            writer.writerow(("series", "samples_before", "samples_after", "bytes_before", "bytes_after"))
+            writer.writerow(("series", "samples_before", "samples_after", "bytes_before", "bytes_after", "align"))
             writer.writerow(
                 (
                     rolled.series,
@@ -203,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
                     rolled.samples_after,
                     rolled.bytes_before,
                     rolled.bytes_after,
+                    rolled.align,
                 )
             )
         elif args.command == "expire":

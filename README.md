@@ -266,7 +266,7 @@ out.
 `rollup metrics.sqlite hourly.sqlite --step 3600 --agg mean` writes a second snapshot holding each series summarized
 into buckets of that width, and reports the sample and byte counts on both sides; it refuses to overwrite its source.
 `--align epoch` puts the buckets on multiples of the step instead of at each series' first sample, which is what makes
-two rollups of different windows comparable.
+two rollups of different windows comparable; the report's last column says which grid it wrote.
 `expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
 prints how many chunks it dropped without decoding, how many it decoded and rewrote, and how many samples went; `--series`
 restricts it to one series, and `--dry-run` does the work inside the transaction and rolls it back, so the counts are the
