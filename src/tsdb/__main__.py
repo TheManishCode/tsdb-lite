@@ -123,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     verifier = commands.add_parser("verify", help="decode every chunk and check it against its metadata")
     verifier.add_argument("snapshot", type=Path)
+    settings = commands.add_parser("settings", help="print the chunk size and span the snapshot was written with")
+    settings.add_argument("snapshot", type=Path)
     stats = commands.add_parser("stats", help="list each series' compressed size and bits per sample as CSV")
     stats.add_argument("snapshot", type=Path)
     series = commands.add_parser("series", help="list stored series, counts, and timestamp bounds as CSV")
@@ -219,6 +221,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"problem: {problem}", file=sys.stderr)
             if report.problems:
                 return 1
+        elif args.command == "settings":
+            chunk_samples, max_span = snapshot.settings(args.snapshot)
+            writer = csv.writer(sys.stdout, lineterminator="\n")
+            writer.writerow(("chunk_samples", "max_span"))
+            writer.writerow((chunk_samples, "" if max_span is None else max_span))
         elif args.command == "stats":
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "samples", "chunks", "payload_bytes", "bits_per_sample"))

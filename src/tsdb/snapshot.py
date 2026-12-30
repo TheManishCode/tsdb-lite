@@ -30,6 +30,7 @@ __all__ = [
     "query",
     "rollup",
     "save",
+    "settings",
     "verify",
 ]
 
@@ -111,6 +112,11 @@ def _settings(path: Path) -> tuple[int, int | None]:
     if type(chunk_samples) is not int or (max_span is not None and type(max_span) is not int):
         raise ValueError("invalid snapshot settings")
     return chunk_samples, max_span
+
+
+def settings(path: Path) -> tuple[int, int | None]:
+    """The chunk size and span the snapshot was written with, which is what ``compact`` re-encodes to."""
+    return _settings(path)
 
 
 def load(path: Path) -> Store:
