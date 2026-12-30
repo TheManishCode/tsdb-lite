@@ -278,3 +278,20 @@ def test_expire_can_report_what_it_would_remove_and_leave_the_file_alone(tmp_pat
 
     assert main(["expire", str(target), "6"]) == 0
     assert target.read_bytes() != before
+
+
+def test_settings_prints_the_chunk_size_and_span_the_snapshot_was_written_with(tmp_path, capsys):
+    """`compact` re-encodes to the stored chunk size, so the stored size is the first thing a reader needs and nothing
+    printed it."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\n", encoding="utf-8")
+    plain = tmp_path / "plain.sqlite"
+    spanned = tmp_path / "spanned.sqlite"
+    assert main(["import", str(incoming), str(plain), "--chunk-samples", "64"]) == 0
+    assert main(["import", str(incoming), str(spanned), "--chunk-samples", "64", "--max-span", "600"]) == 0
+    capsys.readouterr()
+
+    assert main(["settings", str(plain)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["chunk_samples,max_span", "64,"]
+    assert main(["settings", str(spanned)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["chunk_samples,max_span", "64,600"]
