@@ -409,7 +409,7 @@ class Expired:
     samples_removed: int
 
 
-def expire(path: Path, before: int, *, series: str | None = None) -> Expired:
+def expire(path: Path, before: int, *, series: str | None = None, dry_run: bool = False) -> Expired:
     """Drop every sample older than ``before`` in one transaction, decoding only the chunk that straddles it.
 
     A cutoff rarely lands on a chunk boundary, so a retention pass that filtered every decoded chunk would pay for the
@@ -419,7 +419,8 @@ def expire(path: Path, before: int, *, series: str | None = None) -> Expired:
     """
     chunk_samples, max_span = _settings(path)
     touched = removed = rewritten = decoded = samples_removed = 0
-    with closing(sqlite3.connect(path)) as db, db:
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("BEGIN")
         if db.execute("PRAGMA application_id").fetchone()[0] != _APPLICATION_ID:
             raise ValueError("not a tsdb-lite snapshot")
         names: list[str]
@@ -466,6 +467,10 @@ def expire(path: Path, before: int, *, series: str | None = None) -> Expired:
             rewritten += len(chunks)
             decoded += 1
             samples_removed += boundary.samples - len(kept)
+        if dry_run:
+            db.rollback()
+        else:
+            db.commit()
     return Expired(
         series=touched,
         chunks_removed=removed,

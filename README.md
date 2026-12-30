@@ -265,7 +265,8 @@ into buckets of that width, and reports the sample and byte counts on both sides
 two rollups of different windows comparable.
 `expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
 prints how many chunks it dropped without decoding, how many it decoded and rewrote, and how many samples went; `--series`
-restricts it to one series. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
+restricts it to one series, and `--dry-run` does the work inside the transaction and rolls it back, so the counts are the
+real ones and the file is untouched. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
 series that is no longer collected; an unknown name is refused rather than silently doing nothing.
 Diagnostics go to stderr.
 

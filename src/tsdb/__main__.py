@@ -102,6 +102,11 @@ def main(argv: list[str] | None = None) -> int:
     expirer.add_argument("snapshot", type=Path)
     expirer.add_argument("before", type=int, help="drop samples stamped strictly before this timestamp")
     expirer.add_argument("--series", help="only this series (default: every series)")
+    expirer.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report what would be removed and leave the snapshot exactly as it is",
+    )
     merger = commands.add_parser("merge", help="combine snapshots into one, in timestamp order")
     merger.add_argument("destination", type=Path)
     merger.add_argument("sources", type=Path, nargs="+", help="snapshots to combine, in any order")
@@ -191,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "expire":
             try:
-                expired = snapshot.expire(args.snapshot, args.before, series=args.series)
+                expired = snapshot.expire(args.snapshot, args.before, series=args.series, dry_run=args.dry_run)
             except KeyError as error:
                 raise ValueError(f"unknown series: {args.series!r}") from error
             writer = csv.writer(sys.stdout, lineterminator="\n")
