@@ -258,3 +258,23 @@ def test_append_can_sort_a_batch_that_arrived_out_of_order(tmp_path, capsys):
     assert main(["append", str(late), str(target), "--sort"]) == 0
     assert main(["query", str(target), "cpu", "0", "9"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "1,1.0", "3,3.0", "4,4.0", "5,5.0"]
+
+
+def test_expire_can_report_what_it_would_remove_and_leave_the_file_alone(tmp_path, capsys):
+    """`expire` is the one command here that destroys samples; an operator needs to see the count before committing."""
+    incoming = tmp_path / "metrics.csv"
+    rows = "".join(f"cpu,{timestamp},{timestamp}.0\n" for timestamp in range(16))
+    incoming.write_text("series,timestamp,value\n" + rows, encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target), "--chunk-samples", "4"]) == 0
+    before = target.read_bytes()
+    capsys.readouterr()
+
+    assert main(["expire", str(target), "6", "--dry-run"]) == 0
+    header, counts = capsys.readouterr().out.splitlines()
+    assert header == "series,chunks_removed,chunks_rewritten,chunks_decoded,samples_removed"
+    assert counts == "1,1,1,1,6"
+    assert target.read_bytes() == before
+
+    assert main(["expire", str(target), "6"]) == 0
+    assert target.read_bytes() != before
