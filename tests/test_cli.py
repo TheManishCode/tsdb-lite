@@ -329,3 +329,18 @@ def test_merge_reports_what_the_sources_cost_as_well_as_what_came_out(tmp_path, 
     fields = counts.split(",")
     assert int(fields[3]) == sum((tmp_path / f"{name}.sqlite").stat().st_size for name in ("a", "b"))
     assert int(fields[4]) == (tmp_path / "both.sqlite").stat().st_size
+
+
+def test_the_rollup_report_says_which_grid_the_buckets_are_on(tmp_path, capsys):
+    """Two rollups of the same source on different grids are not comparable, and the report said nothing about
+    which grid it wrote."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,103,1.0\ncpu,104,2.0\n", encoding="utf-8")
+    source = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(source)]) == 0
+    capsys.readouterr()
+
+    assert main(["rollup", str(source), str(tmp_path / "epoch.sqlite"), "--step", "10", "--align", "epoch"]) == 0
+    header, counts = capsys.readouterr().out.splitlines()
+    assert header == "series,samples_before,samples_after,bytes_before,bytes_after,align"
+    assert counts.split(",")[-1] == "epoch"
