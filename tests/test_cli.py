@@ -344,3 +344,23 @@ def test_the_rollup_report_says_which_grid_the_buckets_are_on(tmp_path, capsys):
     header, counts = capsys.readouterr().out.splitlines()
     assert header == "series,samples_before,samples_after,bytes_before,bytes_after,align"
     assert counts.split(",")[-1] == "epoch"
+
+
+def test_the_expire_report_says_whether_it_was_a_dry_run(tmp_path, capsys):
+    """The dry run and the real run printed the same five columns, so a report pasted into a ticket did not say whether
+    anything was deleted."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\ncpu,3,3.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target)]) == 0
+    capsys.readouterr()
+
+    assert main(["expire", str(target), "3", "--dry-run"]) == 0
+    header, dry = capsys.readouterr().out.splitlines()
+    assert header.endswith(",dry_run")
+    assert dry.endswith(",1")
+
+    assert main(["expire", str(target), "3"]) == 0
+    header, real = capsys.readouterr().out.splitlines()
+    assert header.endswith(",dry_run")
+    assert real.endswith(",0")
