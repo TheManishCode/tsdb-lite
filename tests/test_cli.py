@@ -377,3 +377,20 @@ def test_a_csv_saved_with_a_byte_order_mark_imports(tmp_path, capsys):
     capsys.readouterr()
     assert main(["query", str(target), "cpu", "0", "5"]) == 0
     assert capsys.readouterr().out.splitlines() == ["timestamp,value", "1,1.0", "2,2.0"]
+
+
+def test_verify_reports_settings_it_cannot_use(tmp_path, capsys):
+    """The settings row decides the chunk size every later write uses; a snapshot whose row is unusable passed verify,
+    which reads the chunks and never the row that governs them."""
+    import sqlite3
+
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target)]) == 0
+    with sqlite3.connect(target) as db:
+        db.execute("UPDATE settings SET chunk_samples = 0")
+    capsys.readouterr()
+
+    assert main(["verify", str(target)]) == 1
+    assert "chunk_samples" in capsys.readouterr().err
