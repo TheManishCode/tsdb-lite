@@ -294,6 +294,19 @@ def verify(path: Path) -> Verification:
     samples = 0
     chunks = 0
     with _open_snapshot(path) as db:
+        # The settings row decides the chunk size every later write uses, so a row nothing can honour is damage the
+        # chunks themselves do not show.
+        settings_row = db.execute("SELECT chunk_samples, max_span FROM settings").fetchone()
+        if settings_row is None:
+            problems.append("the settings row is missing")
+        else:
+            stored_chunk_samples, stored_max_span = settings_row
+            if not isinstance(stored_chunk_samples, int) or stored_chunk_samples < 2:
+                problems.append(
+                    f"settings: chunk_samples is {stored_chunk_samples!r}, which no chunk can be written with"
+                )
+            if stored_max_span is not None and (not isinstance(stored_max_span, int) or stored_max_span < 1):
+                problems.append(f"settings: max_span is {stored_max_span!r}, which is not a positive span")
         rows = db.execute("SELECT series, start, end, samples, payload FROM chunks ORDER BY series, start")
         for series, start, end, count, payload in rows:
             chunks += 1
