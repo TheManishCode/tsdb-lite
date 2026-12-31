@@ -364,3 +364,16 @@ def test_the_expire_report_says_whether_it_was_a_dry_run(tmp_path, capsys):
     header, real = capsys.readouterr().out.splitlines()
     assert header.endswith(",dry_run")
     assert real.endswith(",0")
+
+
+def test_a_csv_saved_with_a_byte_order_mark_imports(tmp_path, capsys):
+    """Spreadsheet exports and Windows editors put an invisible byte-order mark in front of the first header cell, so
+    the header check failed on a file that reads as correct in any editor."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\n", encoding="utf-8-sig")
+    target = tmp_path / "metrics.sqlite"
+
+    assert main(["import", str(incoming), str(target)]) == 0
+    capsys.readouterr()
+    assert main(["query", str(target), "cpu", "0", "5"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["timestamp,value", "1,1.0", "2,2.0"]
