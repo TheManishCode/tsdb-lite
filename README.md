@@ -270,7 +270,8 @@ two rollups of different windows comparable; the report's last column says which
 `expire metrics.sqlite 1700000000` removes every sample stamped strictly before that timestamp in one transaction and
 prints how many chunks it dropped without decoding, how many it decoded and rewrote, and how many samples went; `--series`
 restricts it to one series, and `--dry-run` does the work inside the transaction and rolls it back, so the counts are the
-real ones and the file is untouched. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
+real ones and the file is untouched. The report's last column says which of the two ran, because the counts alone read
+the same either way. `drop metrics.sqlite cpu` removes one series and its chunks in a single transaction, which is what retention needs for a
 series that is no longer collected; an unknown name is refused rather than silently doing nothing.
 Diagnostics go to stderr.
 

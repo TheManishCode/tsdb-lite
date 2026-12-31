@@ -212,7 +212,16 @@ def main(argv: list[str] | None = None) -> int:
             except KeyError as error:
                 raise ValueError(f"unknown series: {args.series!r}") from error
             writer = csv.writer(sys.stdout, lineterminator="\n")
-            writer.writerow(("series", "chunks_removed", "chunks_rewritten", "chunks_decoded", "samples_removed"))
+            writer.writerow(
+                (
+                    "series",
+                    "chunks_removed",
+                    "chunks_rewritten",
+                    "chunks_decoded",
+                    "samples_removed",
+                    "dry_run",
+                )
+            )
             writer.writerow(
                 (
                     expired.series,
@@ -220,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
                     expired.chunks_rewritten,
                     expired.chunks_decoded,
                     expired.samples_removed,
+                    1 if args.dry_run else 0,
                 )
             )
         elif args.command == "verify":

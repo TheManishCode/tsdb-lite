@@ -177,8 +177,8 @@ def test_expire_reports_what_it_dropped_and_the_snapshot_shrinks(tmp_path, capsy
 
     assert main(["expire", str(target), "6"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "series,chunks_removed,chunks_rewritten,chunks_decoded,samples_removed",
-        "1,1,1,1,6",
+        "series,chunks_removed,chunks_rewritten,chunks_decoded,samples_removed,dry_run",
+        "1,1,1,1,6,0",
     ]
     assert main(["query", str(target), "cpu", "0", "15"]) == 0
     assert capsys.readouterr().out.splitlines()[1] == "6,6.0"
@@ -272,8 +272,8 @@ def test_expire_can_report_what_it_would_remove_and_leave_the_file_alone(tmp_pat
 
     assert main(["expire", str(target), "6", "--dry-run"]) == 0
     header, counts = capsys.readouterr().out.splitlines()
-    assert header == "series,chunks_removed,chunks_rewritten,chunks_decoded,samples_removed"
-    assert counts == "1,1,1,1,6"
+    assert header == "series,chunks_removed,chunks_rewritten,chunks_decoded,samples_removed,dry_run"
+    assert counts == "1,1,1,1,6,1"
     assert target.read_bytes() == before
 
     assert main(["expire", str(target), "6"]) == 0
