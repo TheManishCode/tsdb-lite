@@ -24,7 +24,9 @@ def _read_csv(
     """
     rows: list[tuple[str, int, float]] = []
     newest: dict[str, int] = dict(stored or {})
-    with source.open(encoding="utf-8", newline="") as handle:
+    # utf-8-sig reads a file without a BOM exactly as utf-8 does, and drops the BOM a spreadsheet export leaves in
+    # front of the first header cell, which otherwise fails the header check on a file that reads as correct.
+    with source.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.reader(handle, strict=True)
         try:
             if next(reader, None) != ["series", "timestamp", "value"]:
@@ -58,17 +60,10 @@ def _import_csv(source: Path, destination: Path, *, store: Store) -> None:
             raise ValueError("a snapshot cannot overwrite its CSV input")
     except FileNotFoundError:
         pass
-    with source.open(encoding="utf-8", newline="") as handle:
-        reader = csv.reader(handle, strict=True)
-        try:
-            if next(reader, None) != ["series", "timestamp", "value"]:
-                raise ValueError("expected header series,timestamp,value")
-            for row in reader:
-                if len(row) != 3 or not row[0].strip():
-                    raise ValueError("expected a non-empty series, a timestamp and a value")
-                store.append(row[0], int(row[1]), float(row[2]))
-        except (ValueError, csv.Error) as error:
-            raise ValueError(f"{source}: line {max(1, reader.line_num)}: {error}") from error
+    # One reader for both commands: this loop was a second copy of the validation in _read_csv, so a fix to the reader
+    # reached append and not import.
+    for series, timestamp, value in _read_csv(source):
+        store.append(series, timestamp, value)
     snapshot.save(store, destination)
 
 
