@@ -243,17 +243,27 @@ def main(argv: list[str] | None = None) -> int:
             writer.writerow((chunk_samples, "" if max_span is None else max_span))
         elif args.command == "stats":
             writer = csv.writer(sys.stdout, lineterminator="\n")
-            writer.writerow(("series", "samples", "chunks", "payload_bytes", "bits_per_sample"))
+            writer.writerow(("series", "samples", "chunks", "payload_bytes", "bits_per_sample", "file_bytes"))
             measured = snapshot.compression(args.snapshot)
             writer.writerows(
-                (row.series, row.samples, row.chunks, row.payload_bytes, f"{row.bits_per_sample:.2f}")
+                (row.series, row.samples, row.chunks, row.payload_bytes, f"{row.bits_per_sample:.2f}", "")
                 for row in measured
             )
             if args.total:
                 samples = sum(row.samples for row in measured)
                 payload = sum(row.payload_bytes for row in measured)
                 bits = f"{payload * 8 / samples:.2f}" if samples else "0.00"
-                writer.writerow(("total", samples, sum(row.chunks for row in measured), payload, bits))
+                # The payload is the codec's own number; the file is what a deployment has to pay for.
+                writer.writerow(
+                    (
+                        "total",
+                        samples,
+                        sum(row.chunks for row in measured),
+                        payload,
+                        bits,
+                        args.snapshot.stat().st_size,
+                    )
+                )
         elif args.command == "series":
             summaries = snapshot.inventory(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")
