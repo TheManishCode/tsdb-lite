@@ -161,7 +161,7 @@ def test_stats_prints_bits_per_sample_for_each_series(tmp_path, capsys):
     capsys.readouterr()
     assert main(["stats", str(target)]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "series,samples,chunks,payload_bytes,bits_per_sample"
+    assert lines[0] == "series,samples,chunks,payload_bytes,bits_per_sample,file_bytes"
     fields = lines[1].split(",")
     assert fields[:3] == ["flat", "8", "2"]
     assert float(fields[4]) > 0
@@ -307,7 +307,7 @@ def test_stats_can_add_a_total_row_for_the_whole_snapshot(tmp_path, capsys):
 
     assert main(["stats", str(target), "--total"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "series,samples,chunks,payload_bytes,bits_per_sample"
+    assert lines[0] == "series,samples,chunks,payload_bytes,bits_per_sample,file_bytes"
     total = lines[-1].split(",")
     assert total[0] == "total"
     per_series = [line.split(",") for line in lines[1:-1]]
@@ -394,3 +394,20 @@ def test_verify_reports_settings_it_cannot_use(tmp_path, capsys):
 
     assert main(["verify", str(target)]) == 1
     assert "chunk_samples" in capsys.readouterr().err
+
+
+def test_the_total_row_says_what_the_snapshot_costs_on_disk(tmp_path, capsys):
+    """The question this tool exists to answer is what a year of samples costs to keep, and the payload bytes are the
+    codec's own number, not the file a deployment has to pay for."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,1.0\ncpu,2,2.0\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target)]) == 0
+    capsys.readouterr()
+
+    assert main(["stats", str(target), "--total"]) == 0
+    rows = capsys.readouterr().out.splitlines()
+    assert rows[0].endswith(",file_bytes")
+    total = rows[-1].split(",")
+    assert total[0] == "total"
+    assert int(total[-1]) == target.stat().st_size
