@@ -411,3 +411,16 @@ def test_the_total_row_says_what_the_snapshot_costs_on_disk(tmp_path, capsys):
     total = rows[-1].split(",")
     assert total[0] == "total"
     assert int(total[-1]) == target.stat().st_size
+
+
+def test_a_value_that_is_not_a_number_is_refused_with_its_line(tmp_path, capsys):
+    """A spreadsheet writes `nan` for an empty formula cell, and float() reads it happily: the sample then poisons
+    every mean, min and max a query computes over the series, long after the import looked clean."""
+    incoming = tmp_path / "metrics.csv"
+    incoming.write_text("series,timestamp,value\ncpu,1,42.0\ncpu,2,nan\n", encoding="utf-8")
+    target = tmp_path / "metrics.sqlite"
+    assert main(["import", str(incoming), str(target)]) == 2
+    err = capsys.readouterr().err
+    assert "line 3" in err
+    assert "not a finite number" in err
+    assert not target.exists()
