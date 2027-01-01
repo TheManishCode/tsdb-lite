@@ -257,7 +257,7 @@ It reads the settings row too: a stored chunk size nothing can honour, or a span
 there rather than discovered by the next write.
 `settings metrics.sqlite` prints the chunk size and span the snapshot was written with, which is what `compact`
 re-encodes to.
-`stats metrics.sqlite` prints each series' compressed payload bytes and bits per sample, which is the codec's own number
+`stats metrics.sqlite` prints each series' compressed payload bytes and bits per sample, which is the codec's own number, and `--total` adds the snapshot's file size beside the payload: the payload is what the codec achieved, the file is what a deployment pays for
 rather than the file's size divided by the samples; `--total` adds a final row for the whole snapshot, which is the number
 a capacity plan asks for.
 `tail metrics.sqlite cpu -n 5` prints the newest samples of a series by walking the chunk metadata from the newest end,
