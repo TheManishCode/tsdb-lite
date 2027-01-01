@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import sqlite3
 import sys
 from pathlib import Path
@@ -35,6 +36,10 @@ def _read_csv(
                 if len(row) != 3 or not row[0].strip():
                     raise ValueError("expected a non-empty series, a timestamp and a value")
                 series, timestamp, value = row[0], int(row[1]), float(row[2])
+                if not math.isfinite(value):
+                    # A spreadsheet writes `nan` for an empty formula cell and float() reads it happily; the sample then
+                    # poisons every mean, min and max computed over the series.
+                    raise ValueError(f"{series}: value {row[2]!r} is not a finite number")
                 previous = newest.get(series)
                 if sort:
                     if previous is not None and timestamp == previous:
