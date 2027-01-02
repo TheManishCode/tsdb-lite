@@ -424,3 +424,14 @@ def test_a_value_that_is_not_a_number_is_refused_with_its_line(tmp_path, capsys)
     assert "line 3" in err
     assert "not a finite number" in err
     assert not target.exists()
+
+
+def test_stats_on_a_snapshot_it_cannot_read_prints_no_table(tmp_path, capsys):
+    """The header went out before the snapshot was opened, so a caller that redirected stdout got a valid-looking empty
+    table next to the error."""
+    broken = tmp_path / "broken.sqlite"
+    broken.write_text("not a database", encoding="utf-8")
+    assert main(["stats", str(broken)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a database" in captured.err
