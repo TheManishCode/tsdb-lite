@@ -247,9 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             writer.writerow(("chunk_samples", "max_span"))
             writer.writerow((chunk_samples, "" if max_span is None else max_span))
         elif args.command == "stats":
+            # The snapshot is read before anything is written: a header on stdout next to an error on stderr is a
+            # valid-looking empty table to a caller that redirected stdout.
+            measured = snapshot.compression(args.snapshot)
             writer = csv.writer(sys.stdout, lineterminator="\n")
             writer.writerow(("series", "samples", "chunks", "payload_bytes", "bits_per_sample", "file_bytes"))
-            measured = snapshot.compression(args.snapshot)
             writer.writerows(
                 (row.series, row.samples, row.chunks, row.payload_bytes, f"{row.bits_per_sample:.2f}", "")
                 for row in measured
